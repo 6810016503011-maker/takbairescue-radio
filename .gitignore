@@ -16,6 +16,16 @@ dist-ssr
 .nitro
 *.local
 
+# Secrets. Commit .env.example only.
+.env
+.env.*
+!.env.example
+
+# Browser checks
+test-results
+playwright-report
+blob-report
+
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars

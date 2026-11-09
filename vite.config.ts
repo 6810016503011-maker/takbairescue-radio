@@ -7,7 +7,18 @@
 // the build fails. Never add compression (compressPublicAssets, vite-plugin-compression):
 // hosting already compresses at the edge.
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
+import { loadEnv } from "vite";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
+
+// Server-only names. Vite does not copy unprefixed .env keys into process.env, and these
+// must not be defined onto import.meta.env or they would ship to the browser.
+const mode = process.env["NODE_ENV"] === "production" ? "production" : "development";
+const radioEnv = loadEnv(mode, process.cwd(), ["LIVEKIT_", "RADIO_"]);
+for (const [key, value] of Object.entries(radioEnv)) {
+  if (process.env[key] === undefined) {
+    process.env[key] = value;
+  }
+}
 
 export default defineConfig({
   tanstackStart: {
