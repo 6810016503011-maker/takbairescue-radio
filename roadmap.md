@@ -2,4 +2,4 @@
 - [x] Build a safety-first, responsive radio console with operator and supervisor views.
 - [x] Verify radio state rules, route behavior, mobile/desktop rendering, and preview errors.
 - [x] Complete the Thai setup guide, accessibility improvements, and final source archive checks.
-- [ ] Restore live authentication and audio after the missing radio API/shared files and LiveKit credentials are provided.
+- [x] Minimal shared-code sign-in and one LiveKit voice channel. PTT still uses the existing safety rule. Emergency dispatch, personnel, and activity history still have no backend.
