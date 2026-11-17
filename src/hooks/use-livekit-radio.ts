@@ -41,9 +41,13 @@ type PublicationLike = {
   track?: { kind?: string; mediaStreamTrack?: MediaStreamTrack; stop?: () => void };
 };
 
+export type RadioMemberRole = "admin" | "user" | "zello";
+
 export type RadioMember = {
   identity: string;
   status: "online" | "talking" | "reconnecting";
+  /** From server-minted LiveKit token attributes, never from client input. */
+  memberRole?: RadioMemberRole;
 };
 
 const MIC_DENIED = "ไม่ได้รับอนุญาตให้ใช้ไมโครโฟน จึงรับฟังได้อย่างเดียว";
@@ -164,6 +168,7 @@ export function useLiveKitRadio({
       people
         .map((person) => ({
           identity: person.identity,
+          memberRole: memberRoleOf(person),
           status: micLive(person)
             ? "talking"
             : person.isLocal && reconnecting
@@ -400,6 +405,8 @@ export function useLiveKitRadio({
     };
   }, [refreshFloor]);
 
+  const getMeterTracks = useCallback(() => readMeterTracks(roomRef.current), []);
+
   const snapshot = readTransmitters(roomRef.current);
   const pttEnabled = pttAllowed({
     connected: connection === "connected",
@@ -433,8 +440,46 @@ export function useLiveKitRadio({
     signOut,
     setPttHeld,
     setVox,
+    getMeterTracks,
     localMicLive: snapshot.localMicLive,
   };
+}
+
+/** Role shown under a member's name. Admin comes from the token attribute the server sets on PIN login. */
+export function memberRoleOf(person: {
+  identity: string;
+  name?: string;
+  attributes?: Record<string, string>;
+}): RadioMemberRole {
+  const attributes = person.attributes ?? {};
+  if (attributes["radioAdmin"] === "1") return "admin";
+  if (!("radioRole" in attributes) && (person.name === "Zello" || person.identity === "Zello")) {
+    return "zello";
+  }
+  return "user";
+}
+
+/** Live audio tracks for the RX/TX meters: what is being played and what is being sent. */
+function readMeterTracks(room: LiveKitRoom | null): {
+  rx: MediaStreamTrack[];
+  tx: MediaStreamTrack[];
+} {
+  if (!room) return { rx: [], tx: [] };
+  const rx: MediaStreamTrack[] = [];
+  for (const participant of room.remoteParticipants.values()) {
+    for (const publication of participant.trackPublications.values()) {
+      const track = publication.track?.mediaStreamTrack;
+      if (publication.kind !== "audio" || publication.isMuted || !track) continue;
+      rx.push(track);
+    }
+  }
+  const tx: MediaStreamTrack[] = [];
+  for (const publication of room.localParticipant.trackPublications.values()) {
+    const track = publication.track?.mediaStreamTrack;
+    if (publication.kind !== "audio" || publication.isMuted || !track) continue;
+    tx.push(track);
+  }
+  return { rx, tx };
 }
 
 function clampVolume(volume: number): number {

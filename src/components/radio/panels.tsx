@@ -36,6 +36,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { RadioMember } from "@/hooks/use-livekit-radio";
+import { litSegments, METER_SEGMENTS, segmentColor, type MeterColor } from "@/lib/audio-meter";
+import type { HardwarePttMapping } from "@/lib/hardware-ptt";
 import {
   endToneFileError,
   readAudioDuration,
@@ -142,41 +144,46 @@ function SettingRow({
   );
 }
 
-export function LevelMeters({
-  transmitting,
-  hearing,
-  levels,
-}: {
-  transmitting: boolean;
-  hearing: boolean;
-  levels?: { tx: number; rx: number } | null;
-}) {
-  const tx = levels ? levels.tx : transmitting ? 0.8 : 0;
-  const rx = levels ? levels.rx : hearing && !transmitting ? 0.65 : 0;
+export function LevelMeters({ levels }: { levels: { tx: number; rx: number } }) {
   return (
-    <div className="mt-3 flex w-full max-w-64 gap-3">
-      <Meter name="TX" level={tx} />
-      <Meter name="RX" level={rx} />
+    <div className="mt-3 grid w-full max-w-72 gap-1.5" data-testid="level-meters">
+      <Meter name="RX" label="ระดับเสียงรับ" level={levels.rx} />
+      <Meter name="TX" label="ระดับเสียงส่ง" level={levels.tx} />
     </div>
   );
 }
 
-function Meter({ name, level }: { name: string; level: number }) {
+const SEGMENT_CLASS: Record<MeterColor, string> = {
+  green: "bg-[#22c55e]",
+  yellow: "bg-[#facc15]",
+  orange: "bg-[#f97316]",
+  red: "bg-[#ef4444]",
+};
+
+function Meter({ name, label, level }: { name: string; label: string; level: number }) {
   const value = Math.round(Math.min(1, Math.max(0, level)) * 100);
+  const lit = litSegments(level);
   return (
-    <div className="min-w-0 flex-1">
-      <p className="mb-1 text-[10px] font-semibold tracking-wide text-primary-foreground/70">
+    <div className="flex items-center gap-2">
+      <span className="w-6 text-[11px] font-bold tracking-wide text-primary-foreground/80">
         {name}
-      </p>
+      </span>
       <div
         role="meter"
-        aria-label={name}
+        aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={value}
-        className="h-1.5 overflow-hidden rounded-full bg-primary-foreground/15"
+        data-meter={name.toLowerCase()}
+        data-lit={lit}
+        className="grid flex-1 grid-cols-10 gap-0.5"
       >
-        <div className="h-full rounded-full bg-radio-gold" style={{ width: `${value}%` }} />
+        {Array.from({ length: METER_SEGMENTS }, (_, index) => (
+          <span
+            key={index}
+            className={`h-2.5 rounded-[2px] transition-opacity duration-75 ${SEGMENT_CLASS[segmentColor(index)]} ${index < lit ? "opacity-100" : "opacity-25"}`}
+          />
+        ))}
       </div>
     </div>
   );
@@ -222,7 +229,7 @@ export function RadioPanel({
   backupEnabled: boolean;
   zelloEnabled: boolean;
   backupStatus: string | null;
-  meterLevels: { tx: number; rx: number } | null;
+  meterLevels: { tx: number; rx: number };
   onChannel: (channel: RadioChannel) => void;
   onPower: () => void;
   onSignOut: () => void;
@@ -380,11 +387,7 @@ export function RadioPanel({
                   {ready ? (transmitting ? "กำลังพูด" : "กดค้างเพื่อพูด") : "ยังไม่พร้อม"}
                 </span>
               </Button>
-              <LevelMeters
-                transmitting={transmitting}
-                hearing={Boolean(activeSpeaker)}
-                levels={meterLevels}
-              />
+              <LevelMeters levels={meterLevels} />
               <p className="mt-4 flex items-center gap-2 text-center text-sm font-semibold text-primary-foreground/80">
                 <LockKeyhole className="size-4" aria-hidden="true" />
                 {ready
@@ -697,9 +700,23 @@ function MemberRow({ member }: { member: RadioMember }) {
       : member.status === "reconnecting"
         ? "กำลังเชื่อมต่อใหม่"
         : "ออนไลน์";
+  const role =
+    member.memberRole === "admin"
+      ? "แอดมิน"
+      : member.memberRole === "zello"
+        ? "Zello (ระบบเชื่อมต่อ)"
+        : "ผู้ใช้ทั่วไป";
   return (
     <>
-      <span className="min-w-0 flex-1 font-semibold">{member.identity}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold">{member.identity}</span>
+        <span
+          className={`mt-0.5 block text-xs ${member.memberRole === "admin" ? "font-semibold text-primary" : "text-muted-foreground"}`}
+          data-member-role={member.memberRole ?? "user"}
+        >
+          {role}
+        </span>
+      </span>
       <span className="text-sm text-muted-foreground">{label}</span>
     </>
   );
@@ -723,6 +740,7 @@ export function SettingsPanel(props: {
   onVoxChange: (settings: VoxSettings) => void;
   workerUrl: string | null;
   liveKitToken: string;
+  hardwarePtt: HardwarePttControls;
 }) {
   const linked = props.connection === "connected";
   return (
@@ -759,6 +777,7 @@ export function SettingsPanel(props: {
           onChange={props.onNoiseChange}
         />
       </GlassPanel>
+      <HardwarePttPanel controls={props.hardwarePtt} />
       <VoxSettingsPanel settings={props.vox} onChange={props.onVoxChange} />
       <EndTonePanel settings={props.endTone} onChange={props.onEndToneChange} />
       <PushPanel workerUrl={props.workerUrl} liveKitToken={props.liveKitToken} />
@@ -823,6 +842,86 @@ export function SettingsPanel(props: {
         </div>
       </GlassPanel>
     </div>
+  );
+}
+
+export type HardwarePttControls = {
+  mapping: HardwarePttMapping | null;
+  learning: boolean;
+  pressed: boolean;
+  startLearning: () => void;
+  cancelLearning: () => void;
+  clear: () => void;
+};
+
+function HardwarePttPanel({ controls }: { controls: HardwarePttControls }) {
+  return (
+    <GlassPanel className="p-5 sm:p-6" label="PTT ขั้นสูง">
+      <h2 className="text-lg font-bold">PTT ขั้นสูง</h2>
+      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+        กำหนดปุ่มกดพูดจากอุปกรณ์ภายนอก เช่น ปุ่ม PTT บลูทูธ (Bluetooth HID), คีย์บอร์ดหรือปุ่ม USB
+        OTG หรือปุ่มบนเครื่องที่เบราว์เซอร์รับได้ กดปุ่มค้าง = ส่งเสียง ปล่อยปุ่ม = หยุดส่ง
+        ใช้ระบบส่งเสียงเดียวกับปุ่มบนหน้าจอ
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1 rounded-xl border border-border px-3 py-2">
+          <p className="text-xs text-muted-foreground">ปุ่ม PTT ปัจจุบัน</p>
+          <p className="mt-0.5 truncate font-semibold" data-testid="hardware-ptt-mapping">
+            {controls.mapping ? controls.mapping.label : "ยังไม่ได้กำหนด"}
+          </p>
+        </div>
+        <div
+          className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-sm"
+          role="status"
+          aria-live="polite"
+        >
+          <span
+            className={`size-3 rounded-full ${controls.pressed ? "bg-radio-red shadow-[0_0_10px_var(--color-radio-red)]" : "bg-muted-foreground/30"}`}
+            aria-hidden="true"
+          />
+          <span data-testid="hardware-ptt-state">{controls.pressed ? "กำลังกด" : "ปล่อยอยู่"}</span>
+        </div>
+      </div>
+      {controls.learning ? (
+        <p
+          className="mt-3 rounded-xl border border-status-warning/40 bg-status-warning/15 px-3 py-2 text-sm"
+          role="status"
+          data-testid="hardware-ptt-learning"
+        >
+          กำลังรอรับปุ่ม… กดปุ่มบนอุปกรณ์ที่ต้องการใช้เป็น PTT 1 ครั้ง (กด Esc เพื่อยกเลิก)
+        </p>
+      ) : null}
+      <div className="mt-4 flex flex-wrap gap-3">
+        {controls.learning ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 rounded-xl"
+            onClick={controls.cancelLearning}
+          >
+            ยกเลิก
+          </Button>
+        ) : (
+          <Button type="button" className="h-11 rounded-xl" onClick={controls.startLearning}>
+            <Mic aria-hidden="true" /> กำหนดปุ่ม PTT
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 rounded-xl"
+          disabled={!controls.mapping || controls.learning}
+          onClick={controls.clear}
+        >
+          ล้างปุ่มที่กำหนด
+        </Button>
+      </div>
+      <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+        ถ้าอุปกรณ์หลุดหรือสลับออกจากหน้านี้ขณะกด ระบบจะหยุดส่งเสียงทันที บนเว็บ
+        ปุ่มทำงานเมื่อเปิดหน้านี้อยู่บนจอเท่านั้น
+        ปุ่มปรับเสียงและปุ่มเพลงของหูฟังบางรุ่นเบราว์เซอร์จะไม่ส่งต่อมาให้
+      </p>
+    </GlassPanel>
   );
 }
 
