@@ -1508,7 +1508,8 @@ export function LoginDialog({
       <DialogContent className="top-auto bottom-0 translate-y-0 rounded-t-2xl p-5 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:rounded-lg sm:p-6">
         <DialogHeader className="text-left">
           <img
-            src="/logo-256.webp"
+            src="/logo-256.webp?v=2"
+            srcSet="/logo-256.webp?v=2 1x, /logo-512.webp?v=2 2x"
             alt=""
             className="mb-3 size-16 rounded-2xl bg-white object-contain"
           />

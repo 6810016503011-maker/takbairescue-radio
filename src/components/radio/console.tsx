@@ -403,7 +403,8 @@ export function RadioConsole() {
                   {menuOpen ? <X /> : <Menu />}
                 </Button>
                 <img
-                  src="/logo-128.webp"
+                  src="/logo-128.webp?v=2"
+                  srcSet="/logo-128.webp?v=2 1x, /logo-256.webp?v=2 2x, /logo-512.webp?v=2 3x"
                   alt=""
                   className="size-10 shrink-0 rounded-xl bg-white object-contain lg:hidden"
                 />
@@ -619,7 +620,8 @@ function BrandBlock() {
   return (
     <div className="flex items-center gap-3 px-2">
       <img
-        src="/logo-128.webp"
+        src="/logo-128.webp?v=2"
+        srcSet="/logo-128.webp?v=2 1x, /logo-256.webp?v=2 2x, /logo-512.webp?v=2 3x"
         alt="ตรามูลนิธิเซิ่งหมู่ธารน้ำใจ"
         className="size-12 shrink-0 rounded-2xl bg-white object-contain"
       />

@@ -125,7 +125,8 @@ function SetupPage() {
   return (
     <main className="mx-auto min-h-dvh w-full max-w-lg px-4 py-8">
       <img
-        src="/logo-256.webp"
+        src="/logo-256.webp?v=2"
+        srcSet="/logo-256.webp?v=2 1x, /logo-512.webp?v=2 2x"
         alt="ตรามูลนิธิเซิ่งหมู่ธารน้ำใจ"
         className="mb-4 size-20 rounded-2xl bg-white object-contain"
       />

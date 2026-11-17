@@ -9,6 +9,8 @@ self.addEventListener("push", (event) => {
   const options = {
     body: payload.body || "",
     tag: payload.tag || "talking",
+    icon: "/icon-192.png?v=2",
+    badge: "/favicon-32.png?v=2",
     renotify: true,
     silent: false,
     data: { url: payload.url || "/" },
