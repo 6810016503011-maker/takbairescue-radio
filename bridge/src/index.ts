@@ -5,7 +5,7 @@ import { OpusCodec } from "./opus.js";
 import { ZelloAudioPipeline } from "./audio-pipeline.js";
 import { CrossPatch } from "./patch.js";
 import { codecHeaderBase64 } from "./packets.js";
-import { createSnapshot, startStatusServer, type LinkState } from "./status.js";
+import { createSnapshot, startStatusServer, type DebugToneInput, type DebugToneResult, type LinkState } from "./status.js";
 import { ZelloSession } from "./zello-session.js";
 
 const startedAt = Date.now();
@@ -29,16 +29,22 @@ async function main(): Promise<void> {
   const abort = new AbortController();
   process.once("SIGTERM", () => abort.abort());
   process.once("SIGINT", () => abort.abort());
-  startStatusServer(config.port, () =>
-    createSnapshot({
-      channel: config.zelloChannel,
-      livekit,
-      zello,
-      floor: floor.holder,
-      speaker: floor.holder === "zello" ? floor.speaker : null,
-      livekitSpeaker: floor.holder === "livekit" ? floor.speaker : null,
-      startedAt,
-    }),
+  startStatusServer(
+    config.port,
+    () =>
+      createSnapshot({
+        channel: config.zelloChannel,
+        livekit,
+        zello,
+        floor: floor.holder,
+        speaker: floor.holder === "zello" ? floor.speaker : null,
+        livekitSpeaker: floor.holder === "livekit" ? floor.speaker : null,
+        startedAt,
+      }),
+    {
+      debugToken: process.env["DEBUG_TONE_TOKEN"]?.trim() || config.livekitSecret,
+      onDebugTone: (input) => injectDebugTone(config, input),
+    },
   );
   await Promise.all([
     supervise(abort.signal, "livekit", (signal) => runLiveKit(config, signal)),
@@ -46,10 +52,18 @@ async function main(): Promise<void> {
   ]);
 }
 
-const sessions: { zello: ZelloSession | null; livekit: LiveKitSession | null; patch: CrossPatch | null } = {
+const sessions: {
+  zello: ZelloSession | null;
+  livekit: LiveKitSession | null;
+  patch: CrossPatch | null;
+  pipeline: ZelloAudioPipeline | null;
+  codec: OpusCodec | null;
+} = {
   zello: null,
   livekit: null,
   patch: null,
+  pipeline: null,
+  codec: null,
 };
 
 function ensurePatch(config: BridgeConfig): CrossPatch {
@@ -63,6 +77,8 @@ function ensurePatch(config: BridgeConfig): CrossPatch {
       await sessions.livekit?.publishPcm(pcm);
     },
   });
+  sessions.codec = codec;
+  sessions.pipeline = pipeline;
   sessions.patch = new CrossPatch({
     frameSamples: (config.sampleRate * config.frameMs) / 1000,
     header,
@@ -99,6 +115,57 @@ function ensurePatch(config: BridgeConfig): CrossPatch {
     abortZelloPlay: (reason) => pipeline.reset(reason ?? "abort"),
   });
   return sessions.patch;
+}
+
+
+async function injectDebugTone(config: BridgeConfig, input: DebugToneInput): Promise<DebugToneResult> {
+  if (floor.holder !== "idle") return { ok: false, error: "busy" };
+  ensurePatch(config);
+  const livekitSession = sessions.livekit;
+  const pipeline = sessions.pipeline;
+  const codec = sessions.codec;
+  if (!livekitSession || !pipeline || !codec) return { ok: false, error: "livekit_down" };
+
+  // Match the Zello app header seen in production logs (gD4BPA== = 16 kHz / 1 / 60 ms).
+  const header = { sampleRate: 16000 as const, framesPerPacket: 1, frameSizeMs: 60 };
+  const frameSamples = (header.sampleRate * header.frameSizeMs) / 1000;
+  const packets = Math.max(1, Math.round(input.durationMs / header.frameSizeMs));
+  console.info(`Debug tone start duration_ms=${input.durationMs} freq=${input.freqHz} packets=${packets}`);
+  codec.reset();
+  pipeline.begin(header, { speaker: "debug-tone", streamId: 0 });
+  await livekitSession.publishStart();
+  try {
+    for (let index = 0; index < packets; index += 1) {
+      if (floor.holder !== "idle") {
+        pipeline.reset("preempted");
+        return { ok: false, error: "preempted", durationMs: input.durationMs, packets: index, captured: pipeline.snapshot.outputFrames };
+      }
+      const pcm = toneFrame(frameSamples, input.freqHz, index * frameSamples, header.sampleRate);
+      pipeline.push(codec.encode(pcm, header.sampleRate), index + 1);
+      await delay(header.frameSizeMs);
+    }
+    await pipeline.end("debug-tone");
+    return {
+      ok: true,
+      durationMs: input.durationMs,
+      packets,
+      captured: pipeline.snapshot.outputFrames,
+    };
+  } finally {
+    await livekitSession.publishStop();
+  }
+}
+
+function toneFrame(samples: number, freqHz: number, start: number, sampleRate: number): Int16Array {
+  const pcm = new Int16Array(samples);
+  for (let index = 0; index < samples; index += 1) {
+    pcm[index] = Math.round(16000 * Math.sin((2 * Math.PI * freqHz * (start + index)) / sampleRate));
+  }
+  return pcm;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function runLiveKit(config: BridgeConfig, signal: AbortSignal): Promise<void> {

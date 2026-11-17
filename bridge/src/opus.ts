@@ -1,6 +1,6 @@
 import OpusScript from "opusscript";
 
-import { expectedPacketSamples, packedInt16 } from "./pcm.js";
+import { expectedPacketSamples, outputPacketSamples, packedInt16 } from "./pcm.js";
 import type { CodecHeader } from "./packets.js";
 
 const RATES = [8000, 12000, 16000, 24000, 48000] as const;
@@ -28,27 +28,26 @@ export class OpusCodec {
     return packedInt16(new Int16Array(decoded.buffer, decoded.byteOffset, Math.floor(decoded.byteLength / 2)));
   }
 
-  decodePacket(opus: Uint8Array, header: CodecHeader): Int16Array {
-    const expected = expectedPacketSamples(header);
+  decodePacket(opus: Uint8Array, header: CodecHeader, outputRate = 48_000): Int16Array {
+    const expected = outputPacketSamples(header, outputRate);
     try {
-      const pcm = this.decode(opus, header.sampleRate);
-      if (pcm.length === expected || header.framesPerPacket <= 1) return pcm;
+      const pcm = this.decode(opus, outputRate);
+      if (pcm.length === expected || header.framesPerPacket <= 1) return padOrTrim(pcm, expected);
       if (pcm.length > expected) return packedInt16(pcm.subarray(0, expected));
-      // One decode yielded a single frame of a multi-frame packet: split and decode each frame.
       if (pcm.length * header.framesPerPacket === expected) {
-        const frames = [pcm, ...this.decodeRemainingFrames(opus, header, expected - pcm.length)];
+        const frames = [pcm, ...this.decodeRemainingFrames(opus, header, expected - pcm.length, outputRate)];
         return concatOrPad(frames, expected);
       }
       return padOrTrim(pcm, expected);
     } catch {
-      return this.conceal(header);
+      return this.conceal(header, outputRate);
     }
   }
 
-  conceal(header: CodecHeader): Int16Array {
-    const expected = expectedPacketSamples(header);
+  conceal(header: CodecHeader, outputRate = 48_000): Int16Array {
+    const expected = outputPacketSamples(header, outputRate);
     try {
-      const pcm = this.decode(new Uint8Array(), header.sampleRate);
+      const pcm = this.decode(new Uint8Array(), outputRate);
       return padOrTrim(pcm, expected);
     } catch {
       return new Int16Array(expected);
@@ -60,7 +59,7 @@ export class OpusCodec {
     this.encoders.clear();
   }
 
-  private decodeRemainingFrames(opus: Uint8Array, header: CodecHeader, remaining: number): Int16Array[] {
+  private decodeRemainingFrames(opus: Uint8Array, header: CodecHeader, remaining: number, outputRate: number): Int16Array[] {
     const frames: Int16Array[] = [];
     let offset = 0;
     // Skip the first self-delimited Opus packet, then decode the rest.
@@ -71,7 +70,7 @@ export class OpusCodec {
       const size = readOpusPacketLength(opus.subarray(offset), 0);
       if (size <= 0) break;
       try {
-        const part = this.decode(opus.subarray(offset, offset + size), header.sampleRate);
+        const part = this.decode(opus.subarray(offset, offset + size), outputRate);
         frames.push(part);
         remaining -= part.length;
       } catch {

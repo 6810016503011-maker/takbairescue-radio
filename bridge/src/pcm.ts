@@ -37,6 +37,13 @@ export function expectedPacketSamples(header: { sampleRate: number; framesPerPac
   return Math.round((header.sampleRate * header.frameSizeMs * Math.max(1, header.framesPerPacket)) / 1000);
 }
 
+export function outputPacketSamples(
+  header: { framesPerPacket: number; frameSizeMs: number },
+  outputRate: number,
+): number {
+  return Math.round((outputRate * header.frameSizeMs * Math.max(1, header.framesPerPacket)) / 1000);
+}
+
 /**
  * Windowed-sinc resampler. Cutoff follows the tighter Nyquist so upsampling
  * (e.g. 16 kHz → 48 kHz) does not leave spectral images that sound like hiss.

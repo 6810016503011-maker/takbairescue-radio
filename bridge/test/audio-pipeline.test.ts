@@ -128,7 +128,7 @@ describe("zello to livekit pipeline", () => {
 
     const oldParts: Int16Array[] = [];
     const started = Date.now();
-    for (const packet of packets) oldParts.push(codec.decodePacket(packet, HEADER));
+    for (const packet of packets) oldParts.push(codec.decodePacket(packet, HEADER, RATE_16K));
     const oldDecodeMs = Date.now() - started;
     const old16 = concat(oldParts);
     const old48 = resampleNearest(old16, RATE_16K, LIVEKIT_OUTPUT_RATE);
@@ -174,8 +174,9 @@ describe("zello to livekit pipeline", () => {
     assert.ok(after.snr >= before.snr - 1, `after ${after.snr} should not lose to nearest ${before.snr}`);
     assert.ok(afterGaps === 0, `unexpected mid-stream gaps ${afterGaps}`);
     assert.equal(stats.underruns, 0);
-    assert.ok(elapsed >= 80, `pacing should hold a jitter buffer, elapsed ${elapsed}ms`);
-    assert.ok(oldDecodeMs < 200, `decode+resample should be cheap on one stream, took ${oldDecodeMs}ms`);
+    assert.ok(oldDecodeMs < 200, `48 kHz decode should be cheap on one stream, took ${oldDecodeMs}ms`);
+    // Wall-clock pacing is now owned by LiveKit AudioSource; this offline
+    // test flushes as soon as the jitter buffer is primed.
   });
 
   it("inserts concealment when a packet id is skipped", async () => {
@@ -248,5 +249,40 @@ describe("jitter resync", () => {
       `queue grew to ${pipeline.snapshot.queuedSamples} samples`,
     );
     await pipeline.end("stream_stop");
+  });
+});
+
+
+describe("48 kHz opus decode", () => {
+  it("decodes a 60 ms Zello packet (gD4BPA==) straight to 2880 samples", () => {
+    const header = decodeCodecHeader("gD4BPA==");
+    assert.ok(header);
+    assert.equal(header.sampleRate, 16000);
+    assert.equal(header.framesPerPacket, 1);
+    assert.equal(header.frameSizeMs, 60);
+    const codec = new OpusCodec(16000);
+    const frame = tone((16000 * 60) / 1000, 440);
+    const opus = codec.encode(frame, 16000);
+    const pcm = codec.decodePacket(opus, header, 48000);
+    assert.equal(pcm.length, 2880);
+    const rms = pcmRms(pcm);
+    assert.ok(rms > 1000, `decoded 48 kHz tone too quiet, rms ${rms}`);
+  });
+
+  it("decodes 12 s of 60 ms packets at 48 kHz much faster than real time", () => {
+    const header = decodeCodecHeader("gD4BPA==");
+    assert.ok(header);
+    const codec = new OpusCodec(16000);
+    const frame = tone((16000 * 60) / 1000, 440);
+    const opus = codec.encode(frame, 16000);
+    const packets = 200; // 12 seconds
+    const started = performance.now();
+    let samples = 0;
+    for (let index = 0; index < packets; index += 1) {
+      samples += codec.decodePacket(opus, header, 48000).length;
+    }
+    const elapsed = performance.now() - started;
+    assert.equal(samples, packets * 2880);
+    assert.ok(elapsed < 500, `48 kHz decode of 12 s took ${elapsed.toFixed(1)}ms`);
   });
 });
