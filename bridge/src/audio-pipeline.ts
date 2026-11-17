@@ -229,7 +229,6 @@ export class ZelloAudioPipeline {
         this.primed = true;
         if (this.onPrimed) await this.onPrimed();
         if (generation !== this.generation) return;
-        this.armUnderrunWatch(generation);
       }
       while (generation === this.generation) {
         const frameSamples = this.frameSamples();
@@ -264,21 +263,6 @@ export class ZelloAudioPipeline {
     if (generation === this.generation && this.started && (this.queuedSamples >= this.frameSamples() || this.ending)) {
       void this.flush();
     }
-  }
-
-  private armUnderrunWatch(generation: number): void {
-    const tick = (): void => {
-      if (generation !== this.generation || this.ending || !this.started) return;
-      const sincePacket = this.clock.now() - this.lastArrivalTime;
-      if (this.queuedSamples < this.frameSamples() && sincePacket >= this.frameMs * 2) {
-        this.stats.underruns += 1;
-        this.enqueueRaw(this.ports.conceal(this.header));
-        void this.flush();
-      }
-      this.timer = this.clock.setTimeout(tick, this.frameMs);
-    };
-    this.stopTimer();
-    this.timer = this.clock.setTimeout(tick, this.frameMs);
   }
 
   private takeFrame(frameSamples: number): Int16Array {
