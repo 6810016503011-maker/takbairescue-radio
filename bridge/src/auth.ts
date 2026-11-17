@@ -1,5 +1,17 @@
 import { createSign } from "node:crypto";
 
+/** Accept PEM with missing newlines, escaped \n, or spaces instead of line breaks. */
+export function normalizePrivateKeyPem(value: string): string {
+  const trimmed = value.trim().replaceAll("\\n", "\n").replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  const match = trimmed.match(/-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/);
+  if (!match) return trimmed;
+  const type = match[1];
+  const body = match[2].replace(/\s+/g, "");
+  if (!body) return trimmed;
+  const wrapped = body.match(/.{1,64}/g)?.join("\n") ?? body;
+  return `-----BEGIN ${type}-----\n${wrapped}\n-----END ${type}-----\n`;
+}
+
 export function signZelloDevToken(issuer: string, privateKeyPem: string, now = Date.now()): string {
   const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const payload = base64Url(JSON.stringify({ iss: issuer, exp: Math.floor(now / 1000) + 60 * 60 }));
@@ -7,7 +19,7 @@ export function signZelloDevToken(issuer: string, privateKeyPem: string, now = D
   const signer = createSign("RSA-SHA256");
   signer.update(unsigned);
   signer.end();
-  return `${unsigned}.${signer.sign(privateKeyPem).toString("base64url")}`;
+  return `${unsigned}.${signer.sign(normalizePrivateKeyPem(privateKeyPem)).toString("base64url")}`;
 }
 
 export function zelloWebSocketUrl(input: { network: string; override: string }): string {

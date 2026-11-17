@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { signZelloDevToken, zelloLogon, zelloWebSocketUrl } from "../src/auth.js";
+import { normalizePrivateKeyPem, signZelloDevToken, zelloLogon, zelloWebSocketUrl } from "../src/auth.js";
 import { idleFloor, stepFloor } from "../src/floor.js";
 import {
   codecHeaderBase64,
@@ -11,7 +11,7 @@ import {
   takePcmFrames,
 } from "../src/packets.js";
 import { createSnapshot } from "../src/status.js";
-import { generateKeyPairSync, createVerify } from "node:crypto";
+import { generateKeyPairSync, createVerify, createPrivateKey } from "node:crypto";
 
 describe("zello packets", () => {
   it("encodes the documented 16 kHz 60 ms codec header", () => {
@@ -95,6 +95,36 @@ describe("zello logon", () => {
     assert.equal(verifier.verify(publicKey, Buffer.from(signature, "base64url")), true);
     const claims = JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: string };
     assert.equal(claims.iss, "issuer-1");
+  });
+
+  it("normalizes a single-line PEM so Node can load the key and sign a token", () => {
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const smashed = pem.replace(/\n/g, " ").trim();
+    const squashed = pem.replace(/\n/g, "");
+    const escaped = pem.replaceAll("\n", "\\n");
+    assert.throws(() => createPrivateKey(smashed));
+    assert.throws(() => createPrivateKey(squashed));
+    const normalized = normalizePrivateKeyPem(smashed);
+    createPrivateKey(normalized);
+    createPrivateKey(normalizePrivateKeyPem(squashed));
+    createPrivateKey(normalizePrivateKeyPem(escaped));
+    assert.match(normalized, /^-----BEGIN PRIVATE KEY-----\n/);
+    assert.match(normalized, /\n-----END PRIVATE KEY-----\n$/);
+    const bodyLines = normalized.trim().split("\n").slice(1, -1);
+    assert.ok(bodyLines.every((line, index) => index === bodyLines.length - 1 || line.length === 64));
+    const verify = (token: string) => {
+      const [header, payload, signature] = token.split(".");
+      assert.ok(header && payload && signature);
+      const verifier = createVerify("RSA-SHA256");
+      verifier.update(`${header}.${payload}`);
+      verifier.end();
+      assert.equal(verifier.verify(publicKey, Buffer.from(signature, "base64url")), true);
+    };
+    verify(signZelloDevToken("issuer-1", smashed));
+    verify(signZelloDevToken("issuer-1", squashed));
+    verify(signZelloDevToken("issuer-1", escaped));
+    verify(signZelloDevToken("issuer-1", pem));
   });
 });
 

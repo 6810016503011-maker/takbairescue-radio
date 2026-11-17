@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { signZelloDevToken, zelloWebSocketUrl } from "./auth.js";
+import { normalizePrivateKeyPem, signZelloDevToken, zelloWebSocketUrl } from "./auth.js";
 
 export type BridgeConfig = {
   livekitUrl: string;
@@ -71,9 +71,9 @@ function resolveAuthToken(env: NodeJS.ProcessEnv, network: string): string {
 function readPrivateKey(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return "";
-  if (trimmed.includes("BEGIN")) return trimmed.replaceAll("\\n", "\n");
+  if (trimmed.includes("BEGIN")) return normalizePrivateKeyPem(trimmed);
   try {
-    return readFileSync(trimmed, "utf8");
+    return normalizePrivateKeyPem(readFileSync(trimmed, "utf8"));
   } catch {
     return trimmed;
   }
