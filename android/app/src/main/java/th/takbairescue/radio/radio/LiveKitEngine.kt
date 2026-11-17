@@ -1,5 +1,9 @@
 package th.takbairescue.radio.radio
 
+import android.media.AudioAttributes
+import android.media.AudioManager
+import io.livekit.android.AudioType
+
 import android.content.Context
 import android.util.Log
 import io.livekit.android.AudioOptions
@@ -109,15 +113,23 @@ class LiveKitEngine(
     suspend fun connect(result: TokenResult): Boolean {
         disconnect()
         identity = result.identity; role = result.role; token = result.token
+        // Media audio, not a phone call: MODE_NORMAL + USAGE_MEDIA/STREAM_MUSIC, so Android shows no
+        // in-call indicator and the volume keys change media volume. Output follows the system media
+        // route (speaker, wired or Bluetooth A2DP headset). The mic still captures in MODE_NORMAL
+        // (VOICE_COMMUNICATION source + WebRTC software AEC/NS); PTT is half-duplex anyway.
         val audioHandler = AudioSwitchHandler(context).apply {
-            // Radio style: loudspeaker unless a headset / BT is connected.
-            preferredDeviceList = listOf(
-                com.twilio.audioswitch.AudioDevice.BluetoothHeadset::class.java,
-                com.twilio.audioswitch.AudioDevice.WiredHeadset::class.java,
-                com.twilio.audioswitch.AudioDevice.Speakerphone::class.java,
-                com.twilio.audioswitch.AudioDevice.Earpiece::class.java,
-            )
+            audioMode = AudioManager.MODE_NORMAL
+            audioStreamType = AudioManager.STREAM_MUSIC
+            audioAttributeUsageType = AudioAttributes.USAGE_MEDIA
+            audioAttributeContentType = AudioAttributes.CONTENT_TYPE_SPEECH
+            forceHandleAudioRouting = false
+            manageAudioFocus = true
+            focusMode = AudioManager.AUDIOFOCUS_GAIN
         }
+        val mediaAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
         val r = LiveKit.create(
             context.applicationContext,
             RoomOptions(
@@ -131,7 +143,14 @@ class LiveKitEngine(
                     typingNoiseDetection = true,
                 ),
             ),
-            LiveKitOverrides(audioOptions = AudioOptions(audioHandler = audioHandler)),
+            LiveKitOverrides(
+                audioOptions = AudioOptions(
+                    audioOutputType = AudioType.MediaAudioType(),
+                    audioHandler = audioHandler,
+                    javaAudioDeviceModuleCustomizer = { builder -> builder.setAudioAttributes(mediaAttributes) },
+                    disableCommunicationModeWorkaround = true,
+                ),
+            ),
         )
         room = r
         pttHeld = false

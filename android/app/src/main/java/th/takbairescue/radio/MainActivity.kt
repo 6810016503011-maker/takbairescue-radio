@@ -34,6 +34,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Edge-to-edge like the web console (dark navy page, light system bar icons).
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        // Volume keys change media volume (the radio plays as media, not as a call).
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         RadioController.init(this)
         showIntro.value = shouldPlayIntro(savedInstanceState)
         if (showIntro.value) introPlayedThisProcess = true
