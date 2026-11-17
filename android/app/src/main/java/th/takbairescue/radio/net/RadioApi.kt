@@ -1,0 +1,148 @@
+package th.takbairescue.radio.net
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import th.takbairescue.radio.core.RadioRole
+import java.util.concurrent.TimeUnit
+
+data class TokenResult(
+    val token: String,
+    val url: String,
+    val room: String,
+    val identity: String,
+    val role: RadioRole,
+    val admin: Boolean,
+    val session: String?,
+    /** Optional remote power command from the server (radio-power admin action). */
+    val control: PowerCommand?,
+)
+
+data class PowerCommand(val id: String, val on: Boolean, val at: Long)
+
+sealed class ApiResult<out T> {
+    data class Ok<T>(val value: T) : ApiResult<T>()
+    data class Err(val error: String, val status: Int = 0) : ApiResult<Nothing>()
+}
+
+data class SetupInfo(val configured: Boolean, val room: String?, val backupUrl: String?, val zelloUrl: String?)
+
+/** The existing Cloudflare Worker APIs (same JSON the web client sends; session goes in the body, no cookies). */
+class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient) {
+    val base = baseUrl.trimEnd('/')
+    private val json = "application/json".toMediaType()
+
+    suspend fun login(callsign: String, accessCode: String, priorityCode: String, asAdmin: Boolean): ApiResult<TokenResult> =
+        token("/api/radio-token", JSONObject().put("callsign", callsign).put("accessCode", accessCode)
+            .put("priorityCode", priorityCode).put("asAdmin", asAdmin))
+
+    suspend fun restore(session: String): ApiResult<TokenResult> =
+        token("/api/radio-session", JSONObject().put("session", session))
+
+    suspend fun logout(session: String) {
+        runCatching { post("/api/radio-session", JSONObject().put("session", session).put("logout", true)) }
+    }
+
+    suspend fun backupTicket(liveKitToken: String): String? = runCatching {
+        val (_, body) = post("/api/backup-ticket", JSONObject().put("token", liveKitToken))
+        (body?.opt("ticket") as? String)?.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    suspend fun claimFloor(liveKitToken: String, identity: String) {
+        runCatching { post("/api/radio-floor", JSONObject().put("token", liveKitToken).put("identity", identity)) }
+    }
+
+    suspend fun setup(): SetupInfo? = runCatching {
+        val o = get("$base/api/radio-setup") ?: return@runCatching null
+        SetupInfo(o.optBoolean("configured"), o.optString("room").ifEmpty { null },
+            o.optString("backupUrl").ifEmpty { null }, o.optString("zelloUrl").ifEmpty { null })
+    }.getOrNull()
+
+    suspend fun zelloStatus(zelloUrl: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            client.newCall(Request.Builder().url(zelloUrl.trimEnd('/') + "/status").build()).execute()
+                .use { it.body?.string() }
+        }.getOrNull()
+    }
+
+    /** POST {workerUrl}/push/notify so web users still get the "someone is talking" push. */
+    suspend fun notifyTalk(backupWsUrl: String, liveKitToken: String, channel: String) {
+        val ticket = backupTicket(liveKitToken) ?: return
+        val http = backupWsUrl.replaceFirst("wss://", "https://").replaceFirst("ws://", "http://").trimEnd('/')
+        runCatching { postAbs("$http/push/notify", JSONObject().put("ticket", ticket).put("channel", channel)) }
+    }
+
+    /** Read-only: latest remote power command for this token's identity (server addition, 404 on old servers). */
+    suspend fun control(liveKitToken: String): ApiResult<PowerCommand?> = try {
+        val (status, o) = post("/api/radio-admin", JSONObject().put("action", "control").put("token", liveKitToken))
+        if (o != null && o.optBoolean("ok")) ApiResult.Ok(parseControl(o.optJSONObject("control")))
+        else ApiResult.Err(o?.optString("error")?.ifEmpty { null } ?: "unavailable", status)
+    } catch (_: Exception) { ApiResult.Err("unavailable") }
+
+    suspend fun admin(action: String, liveKitToken: String, fields: Map<String, Any?> = emptyMap()): ApiResult<JSONObject> {
+        val body = JSONObject().put("action", action).put("token", liveKitToken).put("pin", "")
+        fields.forEach { (k, v) -> body.put(k, v ?: JSONObject.NULL) }
+        return try {
+            val (status, o) = post("/api/radio-admin", body)
+            if (o != null && o.optBoolean("ok")) ApiResult.Ok(o)
+            else ApiResult.Err(o?.optString("error")?.ifEmpty { null } ?: "unavailable", status)
+        } catch (_: Exception) { ApiResult.Err("unavailable") }
+    }
+
+    private suspend fun token(path: String, body: JSONObject): ApiResult<TokenResult> {
+        val (status, o) = try { post(path, body) } catch (_: Exception) { return ApiResult.Err("unavailable") }
+        if (o == null) return ApiResult.Err("unavailable", status)
+        if (o.optBoolean("ok") && o.opt("token") is String && o.opt("url") is String &&
+            o.opt("room") is String && o.opt("identity") is String
+        ) {
+            return ApiResult.Ok(TokenResult(
+                token = o.getString("token"), url = o.getString("url"), room = o.getString("room"),
+                identity = o.getString("identity"), role = RadioRole.fromWire(o.optString("role")),
+                admin = o.optBoolean("admin"), session = o.optString("session").ifEmpty { null },
+                control = parseControl(o.optJSONObject("control")),
+            ))
+        }
+        return ApiResult.Err(o.optString("error").ifEmpty { "unavailable" }, status)
+    }
+
+    private suspend fun post(path: String, body: JSONObject): Pair<Int, JSONObject?> = postAbs(base + path, body)
+
+    private suspend fun postAbs(url: String, body: JSONObject): Pair<Int, JSONObject?> = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url).header("accept", "application/json")
+            .post(body.toString().toRequestBody(json)).build()
+        client.newCall(req).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            res.code to runCatching { JSONObject(text) }.getOrNull()
+        }
+    }
+
+    private suspend fun get(url: String): JSONObject? = withContext(Dispatchers.IO) {
+        client.newCall(Request.Builder().url(url).header("accept", "application/json").build()).execute()
+            .use { res -> runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull() }
+    }
+
+    companion object {
+        val defaultClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS).build()
+
+        fun parseControl(o: JSONObject?): PowerCommand? {
+            if (o == null) return null
+            val id = o.optString("id"); val power = o.optString("power")
+            if (id.isEmpty() || (power != "on" && power != "off")) return null
+            return PowerCommand(id, power == "on", o.optLong("at"))
+        }
+
+        /** {"t":"power","on":false,"id":"..."} on data topic "control", only trusted when sent by the server. */
+        fun parseControlPacket(payload: ByteArray): PowerCommand? = try {
+            val o = JSONObject(String(payload, Charsets.UTF_8))
+            val id = o.optString("id")
+            if (o.optString("t") != "power" || id.isEmpty() || !o.has("on")) null
+            else PowerCommand(id, o.optBoolean("on"), o.optLong("at"))
+        } catch (_: Exception) { null }
+    }
+}

@@ -1,0 +1,567 @@
+package th.takbairescue.radio.radio
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.util.Base64
+import android.util.Log
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+import th.takbairescue.radio.Prefs
+import th.takbairescue.radio.core.ConnectionState
+import th.takbairescue.radio.core.FloorRules
+import th.takbairescue.radio.core.PttArbiter
+import th.takbairescue.radio.core.RadioChannel
+import th.takbairescue.radio.core.RadioMember
+import th.takbairescue.radio.core.RadioRole
+import th.takbairescue.radio.core.ReconnectPolicy
+import th.takbairescue.radio.core.ZelloBridgeStatus
+import th.takbairescue.radio.core.loginErrorMessage
+import th.takbairescue.radio.core.normalizeCallsign
+import th.takbairescue.radio.net.ApiResult
+import th.takbairescue.radio.net.PowerCommand
+import th.takbairescue.radio.net.RadioApi
+import th.takbairescue.radio.net.TokenResult
+
+/** Everything the screens and the notification show. */
+data class RadioUiState(
+    val powered: Boolean = false,
+    val wantOn: Boolean = false,
+    val connection: ConnectionState = ConnectionState.OFFLINE,
+    val callsign: String? = null,
+    val role: RadioRole = RadioRole.REGULAR,
+    val admin: Boolean = false,
+    val channel: RadioChannel = RadioChannel.MAIN,
+    val members: List<RadioMember> = emptyList(),
+    val activeSpeaker: String? = null,
+    val busyMessage: String? = null,
+    val transmitting: Boolean = false,
+    val pttEnabled: Boolean = false,
+    val rx: Double = 0.0,
+    val tx: Double = 0.0,
+    val zello: ZelloBridgeStatus = ZelloBridgeStatus(),
+    val zelloEnabled: Boolean = false,
+    val backupEnabled: Boolean = false,
+    val backupStatus: BackupStatus = BackupStatus.IDLE,
+    val statusMessage: String? = null,
+    val loginError: String? = null,
+    val pending: Boolean = false,
+    val reconnectAttempt: Int = 0,
+    val remoteOff: Boolean = false,
+    val notice: String? = null,
+    val talkSecondsLeft: Int? = null,
+)
+
+/**
+ * Single owner of the radio (lives in the app process, driven by [RadioService]).
+ * The UI is only a remote control: closing the screen never stops the radio.
+ * The radio turns off only by: user "ปิดวิทยุ" (+confirm), server power command, kick/ban.
+ */
+@SuppressLint("StaticFieldLeak")
+object RadioController : LiveKitEngine.Listener {
+    private const val TAG = "RadioController"
+    private const val MIC_DENIED = "ไม่ได้รับอนุญาตให้ใช้ไมโครโฟน จึงรับฟังได้อย่างเดียว"
+    private const val CONNECT_FAILED = "เชื่อมต่อระบบวิทยุไม่สำเร็จ"
+
+    private lateinit var app: Context
+    lateinit var prefs: Prefs
+        private set
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val connectMutex = Mutex()
+
+    private val _ui = MutableStateFlow(RadioUiState())
+    val ui: StateFlow<RadioUiState> = _ui
+
+    private lateinit var engine: LiveKitEngine
+    private var backup: BackupChannel? = null
+    private var backupJob: Job? = null
+    private var current: TokenResult? = null
+    private var setupBackupUrl: String? = null
+    private var setupZelloUrl: String? = null
+    private var reconnectJob: Job? = null
+    private var refreshJob: Job? = null
+    private var zelloJob: Job? = null
+    private var controlPollJob: Job? = null
+    private var tickJob: Job? = null
+    @Volatile var uiVisible = false
+        set(v) { field = v; syncZelloPolling() }
+    private val heard = LinkedHashSet<String>()
+    private var tones: ToneGenerator? = null
+    private var endTone: EndTonePlayer? = null
+
+    lateinit var ptt: PttArbiter
+        private set
+
+    fun api() = RadioApi(prefs.serverUrl)
+
+    fun init(context: Context) {
+        if (::app.isInitialized) return
+        app = context.applicationContext
+        prefs = Prefs(app)
+        ptt = PttArbiter(prefs.maxTalkSeconds * 1000L, onHeldChanged = { held, reason -> onPttHeld(held, reason) })
+        engine = LiveKitEngine(app, scope, { api() }, this)
+        engine.noiseSuppression = prefs.noiseSuppression
+        engine.setVolume(prefs.volume)
+        endTone = EndTonePlayer(app)
+        _ui.update {
+            it.copy(channel = runCatching { RadioChannel.valueOf(prefs.channel) }.getOrDefault(RadioChannel.MAIN),
+                wantOn = prefs.wantOn, remoteOff = prefs.remoteOff)
+        }
+        scope.launch { engine.state.collect { e -> mergeEngine(e) } }
+    }
+
+    // ---------------------------------------------------------------- login / power
+
+    fun login(callsign: String, accessCode: String, priorityCode: String, asAdmin: Boolean) {
+        val normalized = normalizeCallsign(callsign)
+        if (normalized == null && !asAdmin) {
+            _ui.update { it.copy(loginError = loginErrorMessage("invalid_callsign")) }; return
+        }
+        _ui.update { it.copy(pending = true, loginError = null, statusMessage = null, notice = null) }
+        scope.launch {
+            when (val r = api().login(normalized ?: callsign.trim(), accessCode, priorityCode, asAdmin)) {
+                is ApiResult.Err -> _ui.update { it.copy(pending = false, loginError = loginErrorMessage(r.error)) }
+                is ApiResult.Ok -> {
+                    prefs.lastCallsign = r.value.identity
+                    r.value.session?.let { prefs.session = it }
+                    prefs.wantOn = true; prefs.remoteOff = false
+                    _ui.update { it.copy(wantOn = true, remoteOff = false) }
+                    RadioService.start(app)
+                    val ok = connectWith(r.value)
+                    _ui.update { it.copy(pending = false, loginError = if (ok) null else CONNECT_FAILED) }
+                    if (!ok) scheduleReconnect()
+                }
+            }
+        }
+    }
+
+    val hasSession: Boolean get() = prefs.session.isNotEmpty()
+
+    /** "เปิดวิทยุ" with the remembered session (or auto start from the service). */
+    fun powerOn(fromUser: Boolean) {
+        if (prefs.session.isEmpty()) return
+        if (fromUser) { prefs.remoteOff = false; _ui.update { it.copy(remoteOff = false, notice = null) } }
+        prefs.wantOn = true
+        _ui.update { it.copy(wantOn = true, pending = true) }
+        RadioService.start(app)
+        if (prefs.remoteOff) { _ui.update { it.copy(pending = false) }; enterRemoteOff(); return }
+        scope.launch {
+            val ok = restoreAndConnect()
+            _ui.update { it.copy(pending = false) }
+            if (!ok) scheduleReconnect()
+        }
+    }
+
+    /** User pressed "ปิดวิทยุ" and confirmed. */
+    fun powerOff() {
+        prefs.wantOn = false
+        stopEverything()
+        _ui.update { it.copy(wantOn = false) }
+        RadioService.stop(app)
+    }
+
+    fun signOut() {
+        val s = prefs.session
+        prefs.session = ""
+        powerOff()
+        if (s.isNotEmpty()) scope.launch { api().logout(s) }
+        _ui.update { RadioUiState(channel = it.channel) }
+    }
+
+    private fun stopEverything() {
+        reconnectJob?.cancel(); refreshJob?.cancel(); controlPollJob?.cancel(); tickJob?.cancel()
+        ptt.releaseAll("power-off")
+        stopBackup()
+        engine.disconnect()
+        current = null
+        _ui.update { it.copy(powered = false, connection = ConnectionState.OFFLINE, members = emptyList(),
+            transmitting = false, activeSpeaker = null, busyMessage = null, rx = 0.0, tx = 0.0, reconnectAttempt = 0) }
+    }
+
+    private suspend fun restoreAndConnect(): Boolean {
+        val cached = current
+        // Reuse a still-valid LiveKit token (avoids a KV write per reconnect attempt on the Worker).
+        if (cached != null && jwtSecondsLeft(cached.token) > 600) return connectWith(cached)
+        return when (val r = api().restore(prefs.session)) {
+            is ApiResult.Ok -> { r.value.session?.let { prefs.session = it }; connectWith(r.value) }
+            is ApiResult.Err -> {
+                if (r.error == "banned" || r.error == "invalid_request" || r.status == 401) {
+                    sessionInvalid(if (r.error == "banned") loginErrorMessage("banned") else "ล็อกอินหมดอายุ กรุณาเข้าสู่ระบบใหม่")
+                }
+                false
+            }
+        }
+    }
+
+    private suspend fun connectWith(result: TokenResult): Boolean = connectMutex.withLock {
+        if (!prefs.wantOn || prefs.remoteOff) return false
+        current = result
+        _ui.update { it.copy(callsign = result.identity, role = result.role, admin = result.admin) }
+        loadSetup()
+        val ok = engine.connect(result)
+        if (ok) {
+            _ui.update { it.copy(powered = true, reconnectAttempt = 0, statusMessage = if (micGranted()) null else MIC_DENIED) }
+            startSessionRefresh()
+            startTick()
+            if (_ui.value.channel == RadioChannel.BACKUP) startBackup()
+            checkControl()
+        }
+        ok
+    }
+
+    private suspend fun loadSetup() {
+        val s = api().setup() ?: return
+        setupBackupUrl = s.backupUrl; setupZelloUrl = s.zelloUrl
+        _ui.update { it.copy(backupEnabled = s.backupUrl != null, zelloEnabled = s.zelloUrl != null) }
+        syncZelloPolling()
+    }
+
+    private fun sessionInvalid(message: String) {
+        prefs.session = ""; prefs.wantOn = false
+        stopEverything()
+        _ui.update { it.copy(wantOn = false, notice = message) }
+        RadioService.stop(app)
+    }
+
+    /** Endless reconnect; never turns the radio off by itself. */
+    fun scheduleReconnect(immediate: Boolean = false) {
+        if (!prefs.wantOn || prefs.remoteOff || prefs.session.isEmpty()) return
+        if (engine.isConnected) return
+        if (immediate) reconnectJob?.cancel()
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch {
+            var attempt = _ui.value.reconnectAttempt
+            while (isActive && prefs.wantOn && !prefs.remoteOff && !engine.isConnected) {
+                if (!immediate || attempt > 0) delay(ReconnectPolicy.delayFor(attempt))
+                attempt += 1
+                _ui.update { it.copy(reconnectAttempt = attempt, connection = ConnectionState.RECONNECTING) }
+                if (restoreAndConnect()) break
+            }
+        }
+    }
+
+    /** Network came back (or changed Wi-Fi <-> 4G): retry now. */
+    fun onNetworkAvailable() {
+        if (!engine.isConnected) scheduleReconnect(immediate = true)
+        backup?.let { if (it.state.value.status == BackupStatus.DISCONNECTED) { stopBackup(); startBackup() } }
+    }
+
+    private fun startSessionRefresh() {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            while (isActive) {
+                // 2–3 h with jitter: keeps the 12 h server session alive without hammering KV.
+                delay((120 + (0..60).random()) * 60_000L)
+                val s = prefs.session.ifEmpty { break }
+                when (val r = api().restore(s)) {
+                    is ApiResult.Ok -> { r.value.session?.let { prefs.session = it }; current = r.value }
+                    is ApiResult.Err -> if (r.error == "banned") sessionInvalid(loginErrorMessage("banned"))
+                }
+            }
+        }
+    }
+
+    private fun startTick() {
+        tickJob?.cancel()
+        tickJob = scope.launch {
+            while (isActive) {
+                delay(250)
+                val left = ptt.tick()
+                val secs = left?.let { ((it + 999) / 1000).toInt() }
+                if (secs == 10) beep(ToneGenerator.TONE_PROP_BEEP2)
+                if (_ui.value.talkSecondsLeft != secs) _ui.update { it.copy(talkSecondsLeft = secs) }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- PTT
+
+    /** Every PTT source ends here (screen, notification, side key, media, HFP, HID, accessibility). */
+    fun pttDown(source: String, mode: PttArbiter.Mode = PttArbiter.Mode.HOLD, deviceId: String? = null) {
+        if (!::ptt.isInitialized) return
+        ptt.press(source, mode, deviceId)
+    }
+
+    fun pttUp(source: String) {
+        if (!::ptt.isInitialized) return
+        ptt.release(source)
+    }
+
+    private fun onPttHeld(held: Boolean, reason: String) {
+        val st = _ui.value
+        if (held) {
+            if (!RadioService.micActive && micGranted()) {
+                beep(ToneGenerator.TONE_PROP_NACK)
+                ptt.releaseAll("mic-background")
+                _ui.update { it.copy(statusMessage = "แตะเปิดแอปหนึ่งครั้งเพื่อเปิดไมโครโฟน (Android ไม่ให้เปิดไมค์จากเบื้องหลังหลังรีสตาร์ท)") }
+                return
+            }
+            if (!st.pttEnabled) {
+                beep(ToneGenerator.TONE_PROP_NACK)
+                ptt.releaseAll("busy")
+                if (!micGranted()) _ui.update { it.copy(statusMessage = MIC_DENIED) }
+                return
+            }
+            if (!reason.startsWith("press:screen")) beep(ToneGenerator.TONE_PROP_BEEP)
+            val c = current
+            val backupUrl = setupBackupUrl
+            if (c != null && backupUrl != null) scope.launch {
+                api().notifyTalk(backupUrl, c.token, when (st.channel) {
+                    RadioChannel.BACKUP -> "ช่องสื่อสารสำรอง"; RadioChannel.ZELLO -> "Zello"; RadioChannel.MAIN -> "ช่องหลัก"
+                })
+            }
+        } else if (reason == "timeout") {
+            beep(ToneGenerator.TONE_PROP_NACK)
+            _ui.update { it.copy(statusMessage = "ตัดการส่งอัตโนมัติ (พูดเกิน ${prefs.maxTalkSeconds} วินาที)") }
+        } else if (reason.startsWith("release:") && !reason.startsWith("release:screen")) {
+            beep(ToneGenerator.TONE_PROP_ACK)
+        }
+        if (st.channel == RadioChannel.BACKUP && backup != null) backup?.setHeld(held) else engine.setPtt(held)
+    }
+
+    override fun onFloorDenied(holder: String?) {
+        scope.launch { ptt.releaseAll("denied"); beep(ToneGenerator.TONE_PROP_NACK) }
+    }
+
+    override fun onMicDenied() {
+        scope.launch { ptt.releaseAll("mic-denied"); _ui.update { it.copy(statusMessage = MIC_DENIED) } }
+    }
+
+    // ---------------------------------------------------------------- channels
+
+    fun selectChannel(next: RadioChannel) {
+        if (next == RadioChannel.BACKUP && !_ui.value.backupEnabled) return
+        if (next == RadioChannel.ZELLO && !_ui.value.zelloEnabled) return
+        ptt.releaseAll("channel")
+        prefs.channel = next.name
+        _ui.update { it.copy(channel = next) }
+        if (next == RadioChannel.BACKUP) startBackup() else stopBackup()
+        syncZelloPolling()
+    }
+
+    private fun startBackup() {
+        val url = setupBackupUrl ?: return
+        val c = current ?: return
+        if (backup != null) return
+        val ch = BackupChannel(scope, url, "${c.room}-backup", { api().backupTicket(current?.token ?: "") },
+            { who -> if (who != current?.identity) playEndTone("$who:${System.currentTimeMillis() / 1200}") })
+        backup = ch
+        ch.connect()
+        backupJob = scope.launch { ch.state.collect { b -> _ui.update { recompute(it.copy(backupStatus = b.status)) } } }
+    }
+
+    private fun stopBackup() {
+        backupJob?.cancel(); backupJob = null
+        backup?.disconnect(); backup = null
+        _ui.update { it.copy(backupStatus = BackupStatus.IDLE) }
+    }
+
+    private fun syncZelloPolling() {
+        val url = setupZelloUrl
+        val want = url != null && engine.isConnected && (uiVisible || _ui.value.channel == RadioChannel.ZELLO)
+        if (!want) { zelloJob?.cancel(); zelloJob = null; return }
+        if (zelloJob?.isActive == true) return
+        zelloJob = scope.launch {
+            while (isActive) {
+                val body = api().zelloStatus(url!!)
+                val status = if (body == null) ZelloBridgeStatus(livekit = "disconnected", zello = "disconnected")
+                else ZelloBridgeStatus.parse(body)
+                _ui.update { recompute(it.copy(zello = status)) }
+                delay(2000)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- state merge
+
+    private var transmittingMainCache = false
+    private var busyMainCache: String? = null
+
+    private fun mergeEngine(e: EngineState) {
+        transmittingMainCache = e.transmitting
+        busyMainCache = e.busyHolder
+        val connection = when {
+            engine.isConnected -> e.connection
+            prefs.wantOn && !prefs.remoteOff && reconnectJob?.isActive == true -> ConnectionState.RECONNECTING
+            else -> ConnectionState.OFFLINE
+        }
+        _ui.update {
+            recompute(it.copy(connection = connection, members = e.members, activeSpeaker = e.activeSpeaker,
+                rx = e.rx, tx = e.tx, powered = engine.isConnected))
+        }
+    }
+
+    /** Same derivation as console.tsx (panelBusy / panelPtt / sending). */
+    private fun recompute(s: RadioUiState): RadioUiState {
+        val connected = s.connection == ConnectionState.CONNECTED
+        val mainBusy = busyMainCache?.let { "ช่องไม่ว่าง · $it กำลังพูด" }
+        val mainPtt = FloorRules.pttAllowed(connected, engine.isConnected, s.role, busyMainCache, transmittingMainCache) && micGranted()
+        val b = backup?.state?.value
+        val backupBusy = b?.busy?.let { "ช่องไม่ว่าง · $it กำลังพูด" }
+        val zelloBusy = if (s.zello.busy) (s.zello.speaker?.let { "ช่องไม่ว่าง · $it กำลังพูด" } ?: "ช่องไม่ว่าง") else null
+        val busy = when (s.channel) {
+            RadioChannel.BACKUP -> backupBusy
+            RadioChannel.ZELLO -> zelloBusy ?: mainBusy
+            RadioChannel.MAIN -> mainBusy
+        }
+        val pttEnabled = when (s.channel) {
+            RadioChannel.BACKUP -> mainPtt && b != null && b.busy == null
+            RadioChannel.ZELLO -> mainPtt && !s.zello.busy
+            RadioChannel.MAIN -> mainPtt
+        }
+        val onBackup = s.channel == RadioChannel.BACKUP && b != null
+        val transmitting = if (onBackup) b!!.status == BackupStatus.TRANSMITTING else transmittingMainCache
+        return s.copy(
+            busyMessage = busy, pttEnabled = pttEnabled, transmitting = transmitting,
+            rx = if (onBackup) b!!.rx else s.rx, tx = if (onBackup) b!!.tx else if (transmitting) s.tx else 0.0,
+        )
+    }
+
+    // ---------------------------------------------------------------- engine callbacks
+
+    override fun onRemoteEnded(identity: String, transmissionId: String?) {
+        val key = transmissionId ?: "$identity:${System.currentTimeMillis() / 1200}"
+        playEndTone(key)
+    }
+
+    private fun playEndTone(key: String) {
+        if (!heard.add(key)) return
+        while (heard.size > 200) heard.remove(heard.first())
+        if (prefs.endTone && !_ui.value.transmitting) endTone?.play()
+    }
+
+    override fun onKicked() {
+        scope.launch {
+            prefs.session = ""; prefs.wantOn = false
+            stopEverything()
+            _ui.update { it.copy(wantOn = false, notice = "คุณถูกนำออกจากช่องโดยผู้ดูแล") }
+            RadioService.stop(app)
+        }
+    }
+
+    override fun onLinkLost() {
+        scope.launch {
+            ptt.releaseAll("link-lost")
+            stopBackup()
+            _ui.update { it.copy(powered = false, connection = ConnectionState.RECONNECTING) }
+            scheduleReconnect()
+        }
+    }
+
+    override fun onControl(command: PowerCommand) {
+        scope.launch { applyControl(command) }
+    }
+
+    // ---------------------------------------------------------------- remote power (server command)
+
+    private fun applyControl(command: PowerCommand) {
+        if (command.id == prefs.lastAppliedControlId) return
+        prefs.lastAppliedControlId = command.id
+        if (!command.on) {
+            prefs.remoteOff = true
+            enterRemoteOff()
+        } else if (prefs.remoteOff) {
+            prefs.remoteOff = false
+            controlPollJob?.cancel()
+            _ui.update { it.copy(remoteOff = false, notice = "ผู้ดูแลเปิดวิทยุให้แล้ว") }
+            if (prefs.wantOn) scope.launch { if (!restoreAndConnect()) scheduleReconnect() }
+        }
+    }
+
+    /** Radio is off by server command: audio disconnected, service stays as a light standby polling for "on". */
+    private fun enterRemoteOff() {
+        reconnectJob?.cancel()
+        ptt.releaseAll("remote-off")
+        stopBackup()
+        engine.disconnect()
+        _ui.update { it.copy(remoteOff = true, powered = false, connection = ConnectionState.OFFLINE,
+            members = emptyList(), notice = "ผู้ดูแลสั่งปิดวิทยุ") }
+        controlPollJob?.cancel()
+        controlPollJob = scope.launch {
+            while (isActive && prefs.remoteOff && prefs.wantOn) {
+                delay(60_000)
+                checkControl()
+            }
+        }
+    }
+
+    /** Read-only poll (no KV write): POST /api/radio-admin {action:"control", token}. Old servers answer an error -> ignored. */
+    private suspend fun checkControl() {
+        val c = current ?: run {
+            // Need a token: restore once (rare, standby only).
+            (api().restore(prefs.session) as? ApiResult.Ok)?.value?.also { current = it; it.session?.let { s -> prefs.session = s } }
+        } ?: return
+        when (val r = api().control(c.token)) {
+            is ApiResult.Ok -> r.value?.let { applyControl(it) }
+            // Expired LiveKit token while in standby: drop it so the next poll restores the session once.
+            is ApiResult.Err -> if (r.status == 401 && !engine.isConnected && jwtSecondsLeft(c.token) <= 0) current = null
+        }
+    }
+
+    // ---------------------------------------------------------------- admin (small)
+
+    suspend fun adminKick(callsign: String): String = adminCall("kick", mapOf("callsign" to callsign), "นำ $callsign ออกแล้ว")
+
+    suspend fun adminPower(callsign: String?, on: Boolean): String =
+        adminCall("radio-power", mapOf("callsign" to (callsign ?: "*"), "enabled" to on),
+            (if (on) "สั่งเปิดวิทยุ " else "สั่งปิดวิทยุ ") + (callsign ?: "ทุกเครื่อง") + " แล้ว")
+
+    private suspend fun adminCall(action: String, fields: Map<String, Any?>, okText: String): String {
+        val c = current ?: return "ยังไม่ได้เชื่อมต่อ"
+        return when (val r = api().admin(action, c.token, fields)) {
+            is ApiResult.Ok -> okText
+            is ApiResult.Err -> when (r.error) {
+                "unauthorized" -> "ไม่มีสิทธิ์ผู้ดูแล"
+                "not_in_room" -> "ไม่พบชื่อนี้ในช่อง"
+                "invalid_request" -> "เซิร์ฟเวอร์ยังไม่รองรับคำสั่งนี้"
+                else -> "ทำรายการไม่สำเร็จ (${r.error})"
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    fun setNoiseSuppression(on: Boolean) { prefs.noiseSuppression = on; engine.noiseSuppression = on }
+    fun setVolume(v: Int) { prefs.volume = v; engine.setVolume(v) }
+    fun setMaxTalk(seconds: Int) { prefs.maxTalkSeconds = seconds; ptt.maxTalkMs = prefs.maxTalkSeconds * 1000L }
+    fun clearNotice() = _ui.update { it.copy(notice = null, loginError = null) }
+
+    fun micGranted(): Boolean =
+        ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    fun beep(tone: Int) {
+        runCatching {
+            val t = tones ?: ToneGenerator(AudioManager.STREAM_MUSIC, 60).also { tones = it }
+            t.startTone(tone, 120)
+        }
+    }
+
+    /** Seconds until a LiveKit JWT expires (0 if unreadable). */
+    fun jwtSecondsLeft(jwt: String): Long = try {
+        val part = jwt.split('.')[1]
+        val payload = JSONObject(String(Base64.decode(part, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)))
+        payload.optLong("exp") - System.currentTimeMillis() / 1000
+    } catch (e: Exception) { Log.w(TAG, "jwt", e); 0 }
+
+    fun openIntentForService(): Intent = Intent(app, th.takbairescue.radio.MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    val isAndroid14: Boolean get() = Build.VERSION.SDK_INT >= 34
+}
