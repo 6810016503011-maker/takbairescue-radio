@@ -52,7 +52,7 @@ export class LiveKitSession {
       onReady: () => void;
       onTalkStart: (speaker: string, priority: boolean) => void;
       onPcm: (speaker: string, pcm: Int16Array) => void;
-      onTalkStop: (speaker: string) => void;
+      onTalkStop: (speaker: string, reason: string) => void;
       onClose: () => void;
     },
   ) {}
@@ -151,18 +151,25 @@ export class LiveKitSession {
     });
     room.on(RoomEvent.TrackMuted, (publication, participant) => {
       if (!this.isRemoteMic(publication, participant)) return;
-      this.events.onTalkStop(participant.identity);
+      this.events.onTalkStop(participant.identity, "mute");
     });
     room.on(RoomEvent.TrackUnsubscribed, (_track, publication, participant) => {
       if (!this.isRemoteMic(publication, participant)) return;
-      this.events.onTalkStop(participant.identity);
+      this.events.onTalkStop(participant.identity, "unsubscribed");
     });
     room.on(RoomEvent.TrackUnpublished, (publication, participant) => {
       if (!this.isRemoteMic(publication, participant)) return;
-      this.events.onTalkStop(participant.identity);
+      this.events.onTalkStop(participant.identity, "unpublished");
     });
     room.on(RoomEvent.ParticipantDisconnected, (participant) => {
-      this.events.onTalkStop(participant.identity);
+      this.events.onTalkStop(participant.identity, "disconnected");
+    });
+    room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+      // Web and app send {"t":"eot"} on topic "eot" right after muting on PTT release.
+      if (!participant || participant.identity === this.config.botIdentity) return;
+      if (topic && topic !== "eot") return;
+      if (!isEndOfTransmission(payload)) return;
+      this.events.onTalkStop(participant.identity, "eot");
     });
     room.on(RoomEvent.Disconnected, () => {
       // Ignore the room we just left during a floor-release recycle so /health
@@ -221,7 +228,7 @@ export class LiveKitSession {
       }
     } finally {
       reader.releaseLock();
-      this.events.onTalkStop(speaker);
+      this.events.onTalkStop(speaker, "stream-ended");
     }
   }
 
@@ -386,4 +393,13 @@ function muteLocalAudioTrack(track: LocalAudioTrack, mute: boolean): boolean {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isEndOfTransmission(payload: Uint8Array): boolean {
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(payload)) as Record<string, unknown>;
+    return parsed["t"] === "eot";
+  } catch {
+    return false;
+  }
 }

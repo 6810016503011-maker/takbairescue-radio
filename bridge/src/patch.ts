@@ -1,28 +1,83 @@
 import type { Floor } from "./floor.js";
 import { idleFloor, stepFloor } from "./floor.js";
-import { pcmIsSilent, takePcmFrames } from "./packets.js";
+import { takePcmFrames } from "./packets.js";
 import type { CodecHeader } from "./packets.js";
 
-export const LIVEKIT_HANG_MS = 800;
+/**
+ * LiveKit -> Zello is driven by the talker's PTT: track unmute starts the Zello
+ * stream, and mute / unpublish / disconnect / EOT ends it after a short hang.
+ * Audio level never ends a transmission early; silence is only a long
+ * stuck-PTT safety net. Opus frames are paced to Zello in real time.
+ */
+/** Short hang after the talker releases PTT so the last words in flight still reach Zello. */
+export const LIVEKIT_RELEASE_HANG_MS = 400;
+/** Stuck-PTT safety: release if a talker stays unmuted with no voice at all for this long. */
+export const LIVEKIT_SILENCE_SAFETY_MS = 60_000;
 export const ZELLO_HANG_MS = 4000;
 export const MAX_TALK_MS = 90_000;
+/** RMS treated as "someone is there" (~-47 dBFS). Only used for the safety timer and re-taking the floor. */
+export const VOICE_RMS = 150;
+/** Outbound pacing: max queued frames before dropping the oldest (latency bound). */
+const OUTBOUND_CAP = 25;
+/** Above this queue depth, quiet frames are skipped so latency recovers during pauses. */
+const OUTBOUND_TRIM = 8;
+/** Consecutive empty ticks before sending encoded silence so Zello's stream stays real time. */
+const FILLER_AFTER_EMPTY_TICKS = 3;
 
 export type PatchClock = {
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
+  now?: () => number;
 };
 
 const defaultClock: PatchClock = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  now: () => performance.now(),
 };
+
+type TxStats = {
+  speaker: string;
+  startedAt: number;
+  framesIn: number;
+  voiceFrames: number;
+  sent: number;
+  filler: number;
+  dropped: number;
+  rmsMax: number;
+  rmsSum: number;
+  secIn: number;
+  secSent: number;
+  secFiller: number;
+  secRmsMax: number;
+  secIndex: number;
+};
+
+export function pcmRms(pcm: ArrayLike<number>): number {
+  if (pcm.length === 0) return 0;
+  let sum = 0;
+  for (let index = 0; index < pcm.length; index += 1) {
+    const sample = pcm[index] ?? 0;
+    sum += sample * sample;
+  }
+  return Math.sqrt(sum / pcm.length);
+}
 
 export class CrossPatch {
   private floor: Floor = idleFloor();
   private pending: number[] = [];
-  private outbound: Uint8Array[] = [];
+  private outbound: Int16Array[] = [];
   private starting = false;
-  private livekitHang: unknown = null;
+  private zelloStreamOpen = false;
+  private pacer: unknown = null;
+  private pacerNext = 0;
+  private emptyTicks = 0;
+  private tx: TxStats | null = null;
+  private txStopReason = "release";
+  private releasing: string | null = null;
+  private releaseHang: unknown = null;
+  private silenceSafety: unknown = null;
+  private zelloChain: Promise<void> = Promise.resolve();
   private zelloHang: unknown = null;
   private maxTalk: unknown = null;
   private incomingStreamId: number | null = null;
@@ -31,7 +86,8 @@ export class CrossPatch {
   private readonly priorities = new Map<string, boolean>();
   private readonly livekitArmed = new Set<string>();
   private readonly clock: PatchClock;
-  private readonly livekitHangMs: number;
+  private readonly releaseHangMs: number;
+  private readonly silenceSafetyMs: number;
   private readonly zelloHangMs: number;
   private readonly maxTalkMs: number;
 
@@ -55,14 +111,16 @@ export class CrossPatch {
       abortZelloPlay?: (reason?: string) => void;
     },
     options?: {
-      livekitHangMs?: number;
+      releaseHangMs?: number;
+      silenceSafetyMs?: number;
       zelloHangMs?: number;
       maxTalkMs?: number;
       clock?: PatchClock;
     },
   ) {
     this.clock = options?.clock ?? defaultClock;
-    this.livekitHangMs = options?.livekitHangMs ?? LIVEKIT_HANG_MS;
+    this.releaseHangMs = options?.releaseHangMs ?? LIVEKIT_RELEASE_HANG_MS;
+    this.silenceSafetyMs = options?.silenceSafetyMs ?? LIVEKIT_SILENCE_SAFETY_MS;
     this.zelloHangMs = options?.zelloHangMs ?? ZELLO_HANG_MS;
     this.maxTalkMs = options?.maxTalkMs ?? MAX_TALK_MS;
   }
@@ -71,39 +129,64 @@ export class CrossPatch {
     return this.floor;
   }
 
+  /** Talker pressed PTT (remote mic unmuted or first published unmuted). */
   livekitStart(speaker: string, priority: boolean): void {
     this.priorities.set(speaker, priority);
     this.livekitArmed.add(speaker);
+    if (this.releasing === speaker) {
+      // PTT pressed again inside the release hang: keep the same Zello stream.
+      this.clearReleaseHang();
+      console.info(`LiveKit ${speaker} pressed PTT again during release hang, keeping Zello stream`);
+    }
     this.apply({ type: "livekit-start", speaker, priority });
     if (this.floor.holder === "livekit" && this.floor.speaker === speaker) {
-      this.bumpLivekitHang(speaker);
+      this.bumpSilenceSafety(speaker);
       this.ensureMaxTalk();
     }
   }
 
   livekitFrame(speaker: string, pcm: Int16Array): void {
-    if (!this.livekitArmed.has(speaker)) return;
-    const silent = pcmIsSilent(pcm);
-    if (this.floor.holder !== "livekit" || this.floor.speaker !== speaker) {
-      if (silent) return;
+    const holding = this.floor.holder === "livekit" && this.floor.speaker === speaker;
+    if (!holding) {
+      // Still holding PTT after someone else let go: take the floor once we hear them.
+      if (!this.livekitArmed.has(speaker)) return;
+      if (pcmRms(pcm) < VOICE_RMS) return;
       this.apply({
         type: "livekit-start",
         speaker,
         priority: this.priorities.get(speaker) === true,
       });
+      if (this.floor.holder !== "livekit" || this.floor.speaker !== speaker) return;
+      this.bumpSilenceSafety(speaker);
+      this.ensureMaxTalk();
+    } else if (!this.livekitArmed.has(speaker) && this.releasing !== speaker) {
+      return;
     }
-    if (this.floor.holder !== "livekit" || this.floor.speaker !== speaker) return;
     let heard = false;
     for (const frame of takePcmFrames(this.pending, pcm, this.ports.frameSamples)) {
-      if (!pcmIsSilent(frame)) heard = true;
-      this.sendToZello(this.ports.encode(frame));
+      const rms = pcmRms(frame);
+      if (rms >= VOICE_RMS) heard = true;
+      this.noteFrameIn(rms);
+      this.enqueue(frame);
     }
-    if (heard) this.bumpLivekitHang(speaker);
+    if (heard && this.releasing !== speaker) this.bumpSilenceSafety(speaker);
   }
 
-  livekitStop(speaker: string): void {
+  /** Talker released PTT (mute, unpublish, unsubscribe, disconnect, EOT). */
+  livekitStop(speaker: string, reason = "mute"): void {
     this.livekitArmed.delete(speaker);
-    this.apply({ type: "livekit-stop", speaker });
+    if (this.floor.holder !== "livekit" || this.floor.speaker !== speaker) return;
+    if (this.releasing === speaker) return;
+    this.clearSilenceSafety();
+    this.releasing = speaker;
+    console.info(`LiveKit ${speaker} released PTT reason=${reason}, Zello stop_stream in ${this.releaseHangMs} ms`);
+    this.releaseHang = this.clock.setTimeout(() => {
+      this.releaseHang = null;
+      if (this.releasing !== speaker) return;
+      this.releasing = null;
+      this.txStopReason = reason;
+      this.apply({ type: "livekit-stop", speaker });
+    }, this.releaseHangMs);
   }
 
   zelloStart(speaker: string, streamId: number, header?: CodecHeader | null): void {
@@ -141,8 +224,9 @@ export class CrossPatch {
     this.apply({ type: "zello-stop", speaker: this.floor.speaker });
   }
 
-  releaseAll(): void {
+  releaseAll(reason = "reset"): void {
     this.livekitArmed.clear();
+    this.txStopReason = reason;
     this.apply({ type: "reset" });
   }
 
@@ -160,8 +244,14 @@ export class CrossPatch {
     }
     if (next.effect === "ignore") return;
     if (next.effect === "take-livekit") {
+      if (previous.holder === "livekit") {
+        // Priority break-in over another LiveKit talker: close their Zello stream first.
+        this.txStopReason = "priority-break-in";
+        this.finishOutbound();
+      }
       this.pending = [];
       this.outbound = [];
+      this.clearReleaseHang();
       if (previous.holder === "zello") {
         this.incomingHeader = null;
         this.ports.abortZelloPlay?.("web-break-in");
@@ -170,23 +260,28 @@ export class CrossPatch {
       this.clearZelloHang();
       this.starting = true;
       this.ensureMaxTalk();
-      void this.ports
-        .zelloStart()
+      this.beginTx(this.floor.holder === "livekit" ? this.floor.speaker : "-");
+      const requestedAt = this.now();
+      this.zelloChain = this.zelloChain
+        .then(() => this.ports.zelloStart())
         .then(() => {
+          if (!this.starting) return;
           this.starting = false;
-          const queued = this.outbound;
-          this.outbound = [];
-          for (const frame of queued) this.ports.zelloSend(frame);
+          this.zelloStreamOpen = true;
+          console.info(
+            `Zello start_stream ok after ${Math.round(this.now() - requestedAt)} ms, queued=${this.outbound.length} frames, pacing every ${this.ports.header.frameSizeMs} ms`,
+          );
+          this.startPacer();
         })
         .catch((error: unknown) => {
           this.starting = false;
           this.outbound = [];
-          console.error(error);
+          console.error("Zello start_stream failed", error);
         });
       return;
     }
     if (next.effect === "take-zello") {
-      this.clearLivekitHang();
+      this.clearSilenceSafety();
       this.ensureMaxTalk();
       this.ports.beginZelloPlay?.(this.incomingHeader, {
         speaker: this.floor.holder === "zello" ? this.floor.speaker : undefined,
@@ -195,15 +290,12 @@ export class CrossPatch {
       void this.ports.livekitStart().catch((error: unknown) => console.error(error));
       return;
     }
-    this.pending = [];
     this.incomingStreamId = null;
+    this.clearAllTimers();
+    if (previous.holder === "livekit") this.finishOutbound();
+    this.pending = [];
     this.starting = false;
     this.outbound = [];
-    this.clearAllTimers();
-    if (previous.holder === "livekit") {
-      console.info(`Zello stop_stream after ${previous.speaker} released the floor`);
-      void this.ports.zelloStop().catch((error: unknown) => console.error(error));
-    }
     if (previous.holder === "zello") {
       console.info(`LiveKit release after Zello speaker ${previous.speaker} stopped reason=${this.stopReason}`);
       this.incomingHeader = null;
@@ -219,22 +311,174 @@ export class CrossPatch {
     }
   }
 
-  private sendToZello(opus: Uint8Array): void {
-    if (this.starting) {
-      this.outbound.push(opus);
-      if (this.outbound.length > 50) this.outbound.shift();
-      return;
-    }
-    this.ports.zelloSend(opus);
+  private now(): number {
+    return this.clock.now ? this.clock.now() : performance.now();
   }
 
-  private bumpLivekitHang(speaker: string): void {
-    this.clearLivekitHang();
-    this.livekitHang = this.clock.setTimeout(() => {
-      this.livekitHang = null;
-      console.info(`LiveKit hang timeout for ${speaker}, sending Zello stop_stream`);
-      this.livekitStop(speaker);
-    }, this.livekitHangMs);
+  private enqueue(frame: Int16Array): void {
+    this.outbound.push(frame);
+    if (this.outbound.length > OUTBOUND_CAP) {
+      this.outbound.shift();
+      if (this.tx) this.tx.dropped += 1;
+    }
+  }
+
+  /** Flush what is queued, stop pacing, log the summary and send Zello stop_stream. */
+  private finishOutbound(): void {
+    const reason = this.txStopReason;
+    this.txStopReason = "release";
+    this.stopPacer();
+    const wasOpen = this.zelloStreamOpen;
+    const wasStarting = this.starting;
+    if (wasOpen) {
+      for (const frame of this.outbound) this.sendFrame(frame);
+    }
+    this.outbound = [];
+    this.pending = [];
+    this.starting = false;
+    this.zelloStreamOpen = false;
+    this.clearReleaseHang();
+    this.clearSilenceSafety();
+    this.endTx(reason);
+    if (!wasOpen && !wasStarting) return;
+    this.zelloChain = this.zelloChain
+      .then(() => this.ports.zelloStop())
+      .catch((error: unknown) => console.error("Zello stop_stream failed", error));
+  }
+
+  private startPacer(): void {
+    this.stopPacer();
+    this.emptyTicks = 0;
+    this.pacerNext = this.now();
+    this.tick();
+  }
+
+  private stopPacer(): void {
+    if (this.pacer !== null) this.clock.clearTimeout(this.pacer);
+    this.pacer = null;
+  }
+
+  private tick(): void {
+    this.pacer = null;
+    if (!this.zelloStreamOpen) return;
+    const frameMs = this.ports.header.frameSizeMs;
+    const now = this.now();
+    if (now - this.pacerNext > 10 * frameMs) {
+      console.warn(`Zello pacer late by ${Math.round(now - this.pacerNext)} ms, resyncing`);
+      this.pacerNext = now;
+    }
+    let sent = 0;
+    while (now >= this.pacerNext && sent < 5) {
+      this.sendNext();
+      this.pacerNext += frameMs;
+      sent += 1;
+    }
+    this.pacer = this.clock.setTimeout(() => this.tick(), Math.max(1, this.pacerNext - this.now()));
+  }
+
+  private sendNext(): void {
+    while (this.outbound.length > OUTBOUND_TRIM && pcmRms(this.outbound[0] ?? []) < VOICE_RMS) {
+      this.outbound.shift();
+      if (this.tx) this.tx.dropped += 1;
+    }
+    const frame = this.outbound.shift();
+    if (frame) {
+      this.emptyTicks = 0;
+      this.sendFrame(frame);
+      return;
+    }
+    this.emptyTicks += 1;
+    if (this.emptyTicks < FILLER_AFTER_EMPTY_TICKS) return;
+    if (this.tx) {
+      this.tx.filler += 1;
+      this.tx.secFiller += 1;
+    }
+    this.sendFrame(new Int16Array(this.ports.frameSamples), true);
+  }
+
+  private sendFrame(frame: Int16Array, filler = false): void {
+    this.ports.zelloSend(this.ports.encode(frame));
+    const tx = this.tx;
+    if (!tx) return;
+    if (!filler) {
+      tx.sent += 1;
+      tx.secSent += 1;
+    }
+    const second = Math.floor((this.now() - tx.startedAt) / 1000);
+    if (second > tx.secIndex) {
+      console.info(
+        `Zello tx ${tx.speaker} t=${tx.secIndex + 1}s in=${tx.secIn} sent=${tx.secSent} filler=${tx.secFiller} rms_max=${Math.round(tx.secRmsMax)} queue=${this.outbound.length}`,
+      );
+      tx.secIndex = second;
+      tx.secIn = 0;
+      tx.secSent = 0;
+      tx.secFiller = 0;
+      tx.secRmsMax = 0;
+    }
+  }
+
+  private noteFrameIn(rms: number): void {
+    const tx = this.tx;
+    if (!tx) return;
+    tx.framesIn += 1;
+    tx.secIn += 1;
+    tx.rmsSum += rms;
+    if (rms >= VOICE_RMS) tx.voiceFrames += 1;
+    if (rms > tx.rmsMax) tx.rmsMax = rms;
+    if (rms > tx.secRmsMax) tx.secRmsMax = rms;
+  }
+
+  private beginTx(speaker: string): void {
+    this.tx = {
+      speaker,
+      startedAt: this.now(),
+      framesIn: 0,
+      voiceFrames: 0,
+      sent: 0,
+      filler: 0,
+      dropped: 0,
+      rmsMax: 0,
+      rmsSum: 0,
+      secIn: 0,
+      secSent: 0,
+      secFiller: 0,
+      secRmsMax: 0,
+      secIndex: 0,
+    };
+  }
+
+  private endTx(reason: string): void {
+    const tx = this.tx;
+    this.tx = null;
+    if (!tx) return;
+    const frameMs = this.ports.header.frameSizeMs;
+    console.info(
+      `Zello stop_stream speaker=${tx.speaker} reason=${reason} duration_ms=${Math.round(this.now() - tx.startedAt)} frames_in=${tx.framesIn} sent=${tx.sent} audio_ms=${tx.sent * frameMs} filler=${tx.filler} dropped=${tx.dropped} voice_frames=${tx.voiceFrames} rms_avg=${tx.framesIn ? Math.round(tx.rmsSum / tx.framesIn) : 0} rms_max=${Math.round(tx.rmsMax)}`,
+    );
+  }
+
+  private bumpSilenceSafety(speaker: string): void {
+    this.clearSilenceSafety();
+    this.silenceSafety = this.clock.setTimeout(() => {
+      this.silenceSafety = null;
+      if (this.floor.holder !== "livekit" || this.floor.speaker !== speaker) return;
+      console.warn(`LiveKit ${speaker} unmuted with no voice for ${this.silenceSafetyMs} ms, releasing (stuck PTT)`);
+      this.livekitArmed.delete(speaker);
+      this.clearReleaseHang();
+      this.txStopReason = "silence-safety";
+      this.apply({ type: "livekit-stop", speaker });
+    }, this.silenceSafetyMs);
+  }
+
+  private clearSilenceSafety(): void {
+    if (this.silenceSafety !== null) this.clock.clearTimeout(this.silenceSafety);
+    this.silenceSafety = null;
+  }
+
+  private clearReleaseHang(): void {
+    if (this.releaseHang !== null) this.clock.clearTimeout(this.releaseHang);
+    this.releaseHang = null;
+    this.releasing = null;
   }
 
   private bumpZelloHang(): void {
@@ -254,13 +498,8 @@ export class CrossPatch {
       this.maxTalk = null;
       console.warn("Max talk duration reached, releasing the floor");
       this.stopReason = "max-talk";
-      this.releaseAll();
+      this.releaseAll("max-talk");
     }, this.maxTalkMs);
-  }
-
-  private clearLivekitHang(): void {
-    if (this.livekitHang !== null) this.clock.clearTimeout(this.livekitHang);
-    this.livekitHang = null;
   }
 
   private clearZelloHang(): void {
@@ -274,7 +513,7 @@ export class CrossPatch {
   }
 
   private clearAllTimers(): void {
-    this.clearLivekitHang();
+    this.clearSilenceSafety();
     this.clearZelloHang();
     this.clearMaxTalk();
   }

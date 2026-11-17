@@ -16,7 +16,20 @@ function loudPcm(samples = 320): Int16Array {
   return frame;
 }
 
-function makePatch(options?: { maxTalkMs?: number; livekitHangMs?: number; zelloHangMs?: number }) {
+function quietSpeech(samples = 320, offset = 0, amplitude = 400): Int16Array {
+  // Speech-like level well under the old -36 dBFS (RMS 512) cut-off: RMS ~ amplitude / sqrt(2).
+  const frame = new Int16Array(samples);
+  for (let index = 0; index < samples; index += 1) {
+    frame[index] = Math.round(amplitude * Math.sin((2 * Math.PI * 220 * (offset + index)) / 16000));
+  }
+  return frame;
+}
+
+function flush(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+function makePatch(options?: { maxTalkMs?: number; releaseHangMs?: number; silenceSafetyMs?: number; zelloHangMs?: number }) {
   const calls = {
     zelloStart: 0,
     zelloStop: 0,
@@ -58,9 +71,10 @@ function makePatch(options?: { maxTalkMs?: number; livekitHangMs?: number; zello
       },
     },
     {
-      livekitHangMs: options?.livekitHangMs ?? 800,
+      releaseHangMs: options?.releaseHangMs ?? 400,
+      silenceSafetyMs: options?.silenceSafetyMs ?? 60_000,
       zelloHangMs: options?.zelloHangMs ?? 1000,
-      maxTalkMs: options?.maxTalkMs ?? 5000,
+      maxTalkMs: options?.maxTalkMs ?? 90_000,
       clock: {
         setTimeout: (fn, ms) => {
           const timer = { due: now + ms, fn };
@@ -71,21 +85,33 @@ function makePatch(options?: { maxTalkMs?: number; livekitHangMs?: number; zello
           const index = timers.indexOf(id as (typeof timers)[number]);
           if (index >= 0) timers.splice(index, 1);
         },
+        now: () => now,
       },
     },
   );
 
   function advance(ms: number): void {
-    now += ms;
-    const due = timers.filter((timer) => timer.due <= now).sort((left, right) => left.due - right.due);
-    for (const timer of due) {
-      const index = timers.indexOf(timer);
-      if (index >= 0) timers.splice(index, 1);
-      timer.fn();
+    const target = now + ms;
+    // Fire timers in order, including ones scheduled by other timers (the pacer reschedules itself).
+    for (;;) {
+      const next = timers.filter((timer) => timer.due <= target).sort((left, right) => left.due - right.due)[0];
+      if (!next) break;
+      timers.splice(timers.indexOf(next), 1);
+      now = Math.max(now, next.due);
+      next.fn();
+    }
+    now = target;
+  }
+
+  /** Feed the patch like LiveKit's AudioStream does: one 10 ms chunk (160 samples) at a time, in real time. */
+  function talk(speaker: string, ms: number, chunk: (offset: number) => Int16Array): void {
+    for (let elapsed = 0; elapsed < ms; elapsed += 10) {
+      patch.livekitFrame(speaker, chunk(elapsed * 16));
+      advance(10);
     }
   }
 
-  return { patch, calls, advance, floors };
+  return { patch, calls, advance, floors, talk };
 }
 
 describe("pcm silence", () => {
@@ -117,31 +143,87 @@ describe("floor reset", () => {
 });
 
 describe("cross patch hangups", () => {
-  it("sends Zello stop_stream after silence, and does not restart on more silence", async () => {
+  it("keeps the Zello stream open for a 15 s quiet transmission until PTT is released", async () => {
+    const { patch, calls, advance, talk } = makePatch();
+    patch.livekitStart("อาสา", false);
+    await flush();
+    assert.equal(calls.zelloStart, 1);
+    talk("อาสา", 15_000, (offset) => quietSpeech(160, offset));
+    assert.equal(calls.zelloStop, 0);
+    assert.equal(patch.state.holder, "livekit");
+    // Real-time pacing: one 20 ms frame per tick, ~750 frames for 15 s.
+    assert.ok(calls.zelloSend >= 745 && calls.zelloSend <= 752, `sent ${calls.zelloSend}`);
+    patch.livekitStop("อาสา", "mute");
+    advance(399);
+    assert.equal(calls.zelloStop, 0);
+    advance(2);
+    await flush();
+    assert.equal(calls.zelloStop, 1);
+    assert.equal(patch.state.holder, "idle");
+  });
+
+  it("does not cut on long pauses or digital silence while PTT is held", async () => {
+    const { patch, calls, advance, talk } = makePatch();
+    patch.livekitStart("อาสา", false);
+    await flush();
+    talk("อาสา", 1000, (offset) => quietSpeech(160, offset));
+    talk("อาสา", 5000, () => silentPcm(160));
+    advance(3000); // DTX: no frames at all for 3 s
+    talk("อาสา", 1000, (offset) => quietSpeech(160, offset));
+    assert.equal(calls.zelloStop, 0);
+    assert.equal(patch.state.holder, "livekit");
+    // Filler keeps the Zello stream ticking in real time during the 3 s gap.
+    assert.ok(calls.zelloSend >= 490, `sent ${calls.zelloSend}`);
+  });
+
+  it("re-pressing PTT inside the release hang keeps the same Zello stream", async () => {
+    const { patch, calls, advance, talk } = makePatch();
+    patch.livekitStart("อาสา", false);
+    await flush();
+    talk("อาสา", 500, (offset) => quietSpeech(160, offset));
+    patch.livekitStop("อาสา", "mute");
+    advance(200);
+    patch.livekitStart("อาสา", false);
+    advance(1000);
+    await flush();
+    assert.equal(calls.zelloStart, 1);
+    assert.equal(calls.zelloStop, 0);
+    assert.equal(patch.state.holder, "livekit");
+  });
+
+  it("releases a stuck PTT after the long silence safety timeout", async () => {
+    const { patch, calls, advance } = makePatch({ silenceSafetyMs: 60_000, maxTalkMs: 90_000 });
+    patch.livekitStart("อาสา", false);
+    await flush();
+    advance(59_000);
+    assert.equal(calls.zelloStop, 0);
+    advance(1_001);
+    await flush();
+    assert.equal(calls.zelloStop, 1);
+    assert.equal(patch.state.holder, "idle");
+    patch.livekitFrame("อาสา", loudPcm(160));
+    assert.equal(patch.state.holder, "idle");
+  });
+
+  it("paces a burst of queued frames to Zello in real time", async () => {
+    const { patch, calls, advance } = makePatch();
+    patch.livekitStart("อาสา", false);
+    for (let index = 0; index < 10; index += 1) patch.livekitFrame("อาสา", loudPcm(320));
+    await flush();
+    const afterStart = calls.zelloSend;
+    assert.equal(afterStart, 1);
+    advance(100);
+    assert.equal(calls.zelloSend, 6);
+  });
+
+  it("ignores frames after mute/stop until a new talk start, even if they are loud leftover", async () => {
     const { patch, calls, advance } = makePatch();
     patch.livekitStart("อาสา", false);
     await Promise.resolve();
     patch.livekitFrame("อาสา", loudPcm(320));
-    assert.equal(patch.state.holder, "livekit");
-    assert.equal(calls.zelloStart, 1);
-    patch.livekitFrame("อาสา", silentPcm(320));
-    advance(799);
-    assert.equal(calls.zelloStop, 0);
-    advance(2);
-    assert.equal(calls.zelloStop, 1);
-    assert.equal(patch.state.holder, "idle");
-    patch.livekitFrame("อาสา", silentPcm(320));
-    assert.equal(patch.state.holder, "idle");
-    assert.equal(calls.zelloStart, 1);
-  });
-
-  it("ignores frames after mute/stop until a new talk start, even if they are loud leftover", async () => {
-    const { patch, calls } = makePatch();
-    patch.livekitStart("อาสา", false);
-    await Promise.resolve();
-    patch.livekitFrame("อาสา", loudPcm(320));
     patch.livekitStop("อาสา");
-    await Promise.resolve();
+    advance(401);
+    await flush();
     assert.equal(calls.zelloStop, 1);
     assert.equal(patch.state.holder, "idle");
     patch.livekitFrame("อาสา", loudPcm(320));
@@ -182,13 +264,14 @@ describe("cross patch hangups", () => {
   it("releases the floor when the max talk duration is reached", async () => {
     const { patch, calls, advance } = makePatch({ maxTalkMs: 1000 });
     patch.livekitStart("อาสา", false);
-    await Promise.resolve();
+    await flush();
     patch.livekitFrame("อาสา", loudPcm(320));
     advance(700);
     patch.livekitFrame("อาสา", loudPcm(320));
     assert.equal(calls.zelloStop, 0);
     assert.equal(patch.state.holder, "livekit");
     advance(301);
+    await flush();
     assert.equal(calls.zelloStop, 1);
     assert.equal(patch.state.holder, "idle");
   });
