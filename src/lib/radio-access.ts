@@ -5,7 +5,14 @@ export type RadioAccessDenial = "not_configured" | "invalid_callsign" | "invalid
 export type RadioAccessDecision =
   { ok: true; identity: string } | { ok: false; error: RadioAccessDenial };
 
-export type RadioTokenError = RadioAccessDenial | "invalid_request" | "unavailable";
+export type RadioTokenError =
+  | RadioAccessDenial
+  | "invalid_request"
+  | "unavailable"
+  | "invalid_priority"
+  | "banned"
+  | "wrong_pin"
+  | "rate_limited";
 
 // Thai tone marks and vowels are marks (\p{M}), not letters, so they have to be allowed explicitly.
 const CALLSIGN_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]{0,31}$/u;
@@ -99,11 +106,19 @@ export function radioLoginErrorMessage(error: RadioTokenError): string {
       return "ชื่อเรียกใช้ตัวอักษร ตัวเลข ช่องว่าง . _ - ได้ และยาวไม่เกิน 32 ตัว";
     case "invalid_code":
       return "รหัสเข้าเครื่องไม่ถูกต้อง";
+    case "invalid_priority":
+      return "รหัสสิทธิ์พิเศษไม่ถูกต้อง";
+    case "banned":
+      return "ชื่อเรียกนี้ถูกระงับ ไม่สามารถเข้าห้องวิทยุได้";
+    case "wrong_pin":
+      return "รหัสผู้ดูแลไม่ถูกต้อง";
     case "not_configured":
-      return "ระบบวิทยุยังไม่ได้ตั้งค่า กรุณาติดต่อผู้ดูแล";
+      return "ระบบวิทยุยังไม่ได้ตั้งค่า ผู้ดูแลเปิดหน้าตั้งค่า /setup";
     case "invalid_request":
       return "ข้อมูลเข้าสู่ระบบไม่ถูกต้อง";
     case "unavailable":
       return "เชื่อมต่อเซิร์ฟเวอร์วิทยุไม่สำเร็จ";
+    case "rate_limited":
+      return "ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่";
   }
 }

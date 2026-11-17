@@ -26,9 +26,11 @@ test-results
 playwright-report
 blob-report
 
-# Wrangler / Cloudflare
+# Wrangler / Cloudflare / Netlify local state
 .wrangler/
 .dev.vars
+.netlify/
+.data/
 
 # Editor directories and files
 .vscode/*

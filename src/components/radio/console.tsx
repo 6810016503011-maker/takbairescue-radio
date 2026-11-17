@@ -1,0 +1,661 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  Bell,
+  LockKeyhole,
+  Menu,
+  Moon,
+  Radio,
+  RadioTower,
+  Settings2,
+  ShieldCheck,
+  Sun,
+  Users,
+  X,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { backupStatusLabel, useBackupChannel } from "@/hooks/use-backup-channel";
+import { useLiveKitRadio } from "@/hooks/use-livekit-radio";
+import {
+  playEndTone,
+  primeEndTone,
+  readEndToneSettings,
+  writeEndToneSettings,
+  type EndToneSettings,
+} from "@/lib/end-tone";
+import { zelloStatusText, type RadioChannel } from "@/lib/radio-labels";
+import { radioConnectionLabel } from "@/lib/radio-console-state";
+import { notifyTalk } from "@/lib/talk-push";
+import { DEFAULT_VOX, parseVoxSettings, type VoxSettings } from "@/lib/vox";
+import {
+  ActivityPanel,
+  AdminPanel,
+  ChannelsPanel,
+  LoginDialog,
+  NoticeDialog,
+  PersonnelPanel,
+  RadioPanel,
+  SettingsPanel,
+  SetupBanner,
+  TransmitBanner,
+} from "@/components/radio/panels";
+
+type View = "radio" | "channels" | "activity" | "personnel" | "settings" | "admin";
+
+const navigation: { id: Exclude<View, "admin">; label: string; icon: typeof Radio }[] = [
+  { id: "radio", label: "วิทยุ", icon: Radio },
+  { id: "channels", label: "ช่องสื่อสาร", icon: RadioTower },
+  { id: "activity", label: "บันทึกการสื่อสาร", icon: Activity },
+  { id: "personnel", label: "กำลังพล", icon: Users },
+  { id: "settings", label: "ตั้งค่าวิทยุ", icon: Settings2 },
+];
+
+const NIGHT_KEY = "rescue-radio-night";
+const VOX_KEY = "rescue-radio-vox";
+const IOS_NOTE =
+  "บน iPhone ฟังได้เมื่อเปิดหน้านี้ค้างไว้ ถ้าล็อกหน้าจอหรือสลับแอป เสียงอาจหยุด ทั้งใน Safari และเมื่อเปิดจากไอคอนหน้าจอหลัก";
+const IOS_RESUME = "เสียงหยุดชั่วคราว เพราะ iPhone พักหน้าเว็บ เปิดหน้านี้ไว้เพื่อฟังต่อ";
+
+type RadioShellBridge = {
+  setPowered(on: boolean): void;
+  setChannel(name: string): void;
+  setStatus(status: string): void;
+};
+
+declare global {
+  interface Window {
+    RadioShell?: RadioShellBridge;
+    __radioShellPtt?: (held: boolean) => void;
+  }
+}
+
+export function RadioConsole() {
+  const [view, setView] = useState<View>("radio");
+  const [nightMode, setNightMode] = useState(true);
+  const [showAlert, setShowAlert] = useState(false);
+  const [showLogin, setShowLogin] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [volume, setVolume] = useState(72);
+  const [noiseSuppression, setNoiseSuppression] = useState(true);
+  const [endTone, setEndTone] = useState<EndToneSettings>({ enabled: true, choice: "default" });
+  const [vox, setVox] = useState<VoxSettings>(DEFAULT_VOX);
+  const [kickedNotice, setKickedNotice] = useState<string | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [backupUrl, setBackupUrl] = useState<string | null>(null);
+  const [zelloUrl, setZelloUrl] = useState<string | null>(null);
+  const [room, setRoom] = useState<string | null>(null);
+  const [channel, setChannel] = useState<RadioChannel>("main");
+  const [iosNote, setIosNote] = useState<string | null>(null);
+  const [zello, setZello] = useState({
+    connected: false,
+    busy: false,
+    speaker: null as string | null,
+  });
+  const endToneRef = useRef(endTone);
+  endToneRef.current = endTone;
+  const heardRef = useRef(new Set<string>());
+  const radioCallsign = useRef<string | null>(null);
+
+  const radio = useLiveKitRadio({
+    noiseSuppression,
+    volume,
+    onKicked: () => {
+      setKickedNotice("คุณถูกนำออกจากช่องโดยผู้ดูแล");
+      setShowLogin(true);
+      setView("radio");
+    },
+    onRemoteTransmissionEnded: (event) => {
+      if (!event.identity || event.identity === radioCallsign.current) return;
+      const key = event.transmissionId ?? `${event.identity}:${Math.floor(Date.now() / 1200)}`;
+      if (heardRef.current.has(key)) return;
+      heardRef.current.add(key);
+      void playEndTone(endToneRef.current);
+    },
+  });
+  radioCallsign.current = radio.callsign;
+
+  const backup = useBackupChannel({
+    active: channel === "backup" && Boolean(backupUrl),
+    url: backupUrl,
+    room,
+    token: radio.sessionToken,
+    onEnded: (identity) => {
+      if (identity !== radio.callsign) void playEndTone(endToneRef.current);
+    },
+  });
+
+  useEffect(() => {
+    setNightMode(readNight());
+    setVox(parseVoxSettings(localStorage.getItem(VOX_KEY)));
+    setEndTone(readEndToneSettings());
+    if ("serviceWorker" in navigator)
+      void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    const ios = /iPad|iPhone|iPod/u.test(navigator.userAgent);
+    if (ios) setIosNote(IOS_NOTE);
+  }, []);
+
+  const { isAdmin, setVox: applyVox, powered, connection, restoreSession, setPttHeld } = radio;
+
+  useEffect(() => {
+    if (!isAdmin && view === "admin") setView("radio");
+  }, [isAdmin, view]);
+
+  useEffect(() => {
+    applyVox(channel === "backup" ? { ...vox, enabled: false } : vox);
+  }, [applyVox, channel, connection, powered, vox]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/radio-setup", { headers: { accept: "application/json" } })
+      .then((response) => response.json())
+      .then(
+        (body: {
+          configured?: boolean;
+          backupUrl?: unknown;
+          zelloUrl?: unknown;
+          room?: unknown;
+        }) => {
+          if (cancelled) return;
+          if (body.configured === false) setNeedsSetup(true);
+          setBackupUrl(typeof body.backupUrl === "string" ? body.backupUrl : null);
+          setZelloUrl(typeof body.zelloUrl === "string" ? body.zelloUrl : null);
+          setRoom(typeof body.room === "string" ? body.room : null);
+        },
+      )
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("channel") === "backup" && backupUrl) setChannel("backup");
+  }, [backupUrl]);
+
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    void restoreSession();
+  }, [restoreSession]);
+
+  useEffect(() => {
+    if (!zelloUrl || !powered) {
+      setZello({ connected: false, busy: false, speaker: null });
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      void fetch(`${zelloUrl.replace(/\/$/, "")}/status`, {
+        headers: { accept: "application/json" },
+      })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body: { connected?: boolean; busy?: boolean; speaker?: string } | null) => {
+          if (cancelled || !body) return;
+          setZello({
+            connected: body.connected === true,
+            busy: body.busy === true,
+            speaker: typeof body.speaker === "string" && body.speaker ? body.speaker : null,
+          });
+        })
+        .catch(() => {
+          if (!cancelled) setZello({ connected: false, busy: false, speaker: null });
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [powered, zelloUrl]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || !iosDevice()) return;
+      const standby = document.getElementById("radio-standby-unlock");
+      if (standby instanceof HTMLAudioElement && standby.paused) setIosNote(IOS_RESUME);
+      else if (/iPad|iPhone|iPod/u.test(navigator.userAgent)) setIosNote(IOS_NOTE);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+
+  const { transmitting, activeSpeaker } = radio;
+  const { setHeld: setBackupHeld, status: backupLinkStatus, transmitting: backupSending } = backup;
+  useEffect(() => {
+    const shell = window.RadioShell;
+    window.__radioShellPtt = (held) => {
+      if (channel === "backup" && backupUrl) setBackupHeld(held);
+      else setPttHeld(held);
+    };
+    if (!shell) return;
+    if (!powered) {
+      shell.setPowered(false);
+      return;
+    }
+    shell.setPowered(true);
+    shell.setChannel(
+      channel === "backup"
+        ? "มูลนิธิเซิ่งหมู่ธารน้ำใจ · เขตตากใบ(สำรอง)"
+        : "มูลนิธิเซิ่งหมู่ธารน้ำใจ · เขตตากใบ",
+    );
+    const sending = channel === "backup" ? backupSending : transmitting;
+    const hearing =
+      channel === "backup" ? backupLinkStatus === "receiving" : Boolean(activeSpeaker);
+    shell.setStatus(sending ? "กำลังส่งเสียง" : hearing ? "กำลังรับเสียง" : "สแตนด์บาย");
+  }, [
+    activeSpeaker,
+    backupLinkStatus,
+    backupSending,
+    backupUrl,
+    channel,
+    powered,
+    setBackupHeld,
+    setPttHeld,
+    transmitting,
+  ]);
+
+  function toggleNight(next: boolean) {
+    setNightMode(next);
+    localStorage.setItem(NIGHT_KEY, next ? "true" : "false");
+  }
+  function updateVox(next: VoxSettings) {
+    setVox(next);
+    localStorage.setItem(VOX_KEY, JSON.stringify(next));
+  }
+  function selectChannel(next: RadioChannel) {
+    if (next === "backup" && !backupUrl) return;
+    if (next === "zello" && !zelloUrl) return;
+    if (next !== "backup") backup.setHeld(false);
+    if (next === "backup") {
+      radio.setPttHeld(false);
+      primeEndTone();
+      backup.prime();
+    }
+    if (next === "zello") radio.setPttHeld(false);
+    setChannel(next);
+  }
+  function togglePower() {
+    if (radio.powered) {
+      void radio.powerOff();
+      return;
+    }
+    setShowLogin(true);
+  }
+
+  const activeView =
+    view === "admin"
+      ? { label: "ศูนย์ผู้ดูแล", icon: ShieldCheck }
+      : navigation.find((item) => item.id === view);
+  const backupBusy = backup.busy ? `ช่องไม่ว่าง · ${backup.busy} กำลังพูด` : null;
+  const zelloBusy = zello.busy
+    ? zello.speaker
+      ? `ช่องไม่ว่าง · ${zello.speaker} กำลังพูด`
+      : "ช่องไม่ว่าง"
+    : null;
+  const panelBusy =
+    channel === "backup"
+      ? backupBusy
+      : channel === "zello"
+        ? (zelloBusy ?? radio.busyMessage)
+        : radio.busyMessage;
+  const panelPtt =
+    channel === "backup"
+      ? radio.pttEnabled && backup.busy === null
+      : channel === "zello"
+        ? radio.pttEnabled && !zello.busy
+        : radio.pttEnabled;
+  const sending = channel === "backup" ? backup.transmitting : radio.transmitting;
+
+  return (
+    <div
+      className={
+        nightMode
+          ? "radio-night min-h-dvh bg-background text-foreground"
+          : "min-h-dvh bg-background text-foreground"
+      }
+    >
+      {sending ? <TransmitBanner callsign={radio.callsign ?? "เครื่องนี้"} /> : null}
+      <div className="mx-auto flex min-h-dvh w-full max-w-[1600px]">
+        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-border/80 bg-primary px-4 py-6 text-primary-foreground lg:flex">
+          <BrandBlock />
+          <nav aria-label="เมนูหลัก" className="mt-10 grid gap-2">
+            {navigation.map((item) => (
+              <NavButton
+                key={item.id}
+                item={item}
+                active={view === item.id}
+                onClick={() => setView(item.id)}
+                desktop
+              />
+            ))}
+          </nav>
+          <div className="mt-auto border-t border-primary-foreground/15 pt-5">
+            <div className="flex items-center gap-3">
+              <div className="grid size-10 place-items-center rounded-full bg-primary-foreground/10">
+                <ShieldCheck className="size-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold">ระบบผู้ปฏิบัติงาน</p>
+                <p className="mt-0.5 text-xs text-primary-foreground/70">
+                  {radio.callsign ?? "ยังไม่ได้เข้าสู่ระบบ"}
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              className="mt-4 w-full justify-start text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
+              onClick={togglePower}
+            >
+              <LockKeyhole aria-hidden="true" />
+              {radio.powered ? "ปิดวิทยุ" : "เข้าสู่ระบบวิทยุ"}
+            </Button>
+          </div>
+        </aside>
+        <div className="min-w-0 flex-1">
+          <header className="sticky top-0 z-30 border-b border-border/80 bg-background/85 backdrop-blur-xl">
+            <div className="mx-auto flex h-[4.5rem] max-w-[1120px] items-center justify-between gap-3 px-4 sm:px-6 xl:px-10">
+              <div className="flex min-w-0 items-center gap-3">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="lg:hidden"
+                  onClick={() => setMenuOpen(!menuOpen)}
+                  aria-label={menuOpen ? "ปิดเมนู" : "เปิดเมนู"}
+                >
+                  {menuOpen ? <X /> : <Menu />}
+                </Button>
+                <img
+                  src="/logo-128.webp"
+                  alt=""
+                  className="size-10 shrink-0 rounded-xl bg-white object-contain lg:hidden"
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-muted-foreground sm:text-sm">
+                    มูลนิธิเซิ่งหมู่ธารน้ำใจ · เขตตากใบ
+                  </p>
+                  <h1 className="truncate text-base font-bold sm:text-lg">
+                    {activeView?.label ?? "วิทยุ"}
+                  </h1>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+                <div className="hidden items-center gap-2 rounded-full border border-border bg-glass px-3 py-2 text-xs font-semibold text-muted-foreground sm:flex">
+                  <span
+                    className={`size-2 rounded-full ${radio.connection === "connected" ? "bg-status-good" : "bg-status-warning"}`}
+                    aria-hidden="true"
+                  />
+                  {radioConnectionLabel(radio.connection)}
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={nightMode ? "ใช้ธีมกลางวัน" : "ใช้ธีมกลางคืน"}
+                  onClick={() => toggleNight(!nightMode)}
+                >
+                  {nightMode ? <Sun /> : <Moon />}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="การแจ้งเตือน"
+                  onClick={() => setShowAlert(true)}
+                >
+                  <Bell />
+                </Button>
+              </div>
+            </div>
+            {menuOpen ? (
+              <nav
+                aria-label="เมนูหลัก"
+                className="grid gap-1 border-t border-border px-4 py-3 lg:hidden"
+              >
+                {navigation.map((item) => (
+                  <NavButton
+                    key={item.id}
+                    item={item}
+                    active={view === item.id}
+                    onClick={() => {
+                      setView(item.id);
+                      setMenuOpen(false);
+                    }}
+                  />
+                ))}
+              </nav>
+            ) : null}
+          </header>
+          <main
+            className={`mx-auto max-w-[1120px] px-4 sm:px-6 xl:px-10 ${view === "radio" ? "pb-24 pt-3 lg:pb-10 lg:pt-8" : "pb-28 pt-6 sm:pt-8 lg:pb-10"}`}
+          >
+            {needsSetup ? <SetupBanner /> : null}
+            {view === "radio" ? (
+              <RadioPanel
+                canTransmit={radio.canTransmit}
+                pttEnabled={panelPtt}
+                busyMessage={panelBusy}
+                connection={radio.connection}
+                powered={radio.powered}
+                transmitting={sending}
+                participantCount={radio.participantCount}
+                activeSpeaker={radio.activeSpeaker}
+                callsign={radio.callsign}
+                statusMessage={radio.statusMessage}
+                onPttHeld={(held) => {
+                  if (held) {
+                    notifyTalk({
+                      workerUrl: backupUrl ?? "",
+                      liveKitToken: radio.sessionToken,
+                      channel:
+                        channel === "backup"
+                          ? "ช่องสื่อสารสำรอง"
+                          : channel === "zello"
+                            ? "Zello"
+                            : "ช่องหลัก",
+                    });
+                  }
+                  if (channel === "backup" && backupUrl) backup.setHeld(held);
+                  else radio.setPttHeld(held);
+                }}
+                channel={channel}
+                backupEnabled={Boolean(backupUrl)}
+                zelloEnabled={Boolean(zelloUrl)}
+                backupStatus={
+                  channel === "backup"
+                    ? backupStatusLabel(backup.status)
+                    : channel === "zello"
+                      ? zelloStatusText(zello, Boolean(zelloUrl))
+                      : null
+                }
+                meterLevels={channel === "backup" ? backup.levels : null}
+                onChannel={selectChannel}
+                onPower={togglePower}
+                onSignOut={() => void radio.signOut()}
+                iosNote={iosNote}
+                onChannels={() => setView("channels")}
+                voxEnabled={vox.enabled}
+                onToggleVox={() => updateVox({ ...vox, enabled: !vox.enabled })}
+              />
+            ) : null}
+            {view === "channels" ? (
+              <ChannelsPanel
+                connection={radio.connection}
+                channel={channel}
+                backupEnabled={Boolean(backupUrl)}
+                backupStatus={
+                  backupUrl
+                    ? backup.status === "idle"
+                      ? "ยังไม่ได้เชื่อมต่อ"
+                      : backupStatusLabel(backup.status)
+                    : "ยังไม่ได้ตั้งค่า"
+                }
+                zelloEnabled={Boolean(zelloUrl)}
+                zelloStatus={zelloStatusText(zello, Boolean(zelloUrl))}
+                onSelect={(next) => {
+                  selectChannel(next);
+                  setView("radio");
+                }}
+              />
+            ) : null}
+            {view === "activity" ? <ActivityPanel /> : null}
+            {view === "personnel" ? (
+              <PersonnelPanel
+                members={radio.members}
+                canKick={radio.isAdmin}
+                onKick={async (identity) => {
+                  const response = await fetch("/api/radio-admin", {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { accept: "application/json", "content-type": "application/json" },
+                    body: JSON.stringify({
+                      action: "kick",
+                      callsign: identity,
+                      token: radio.adminToken,
+                    }),
+                  });
+                  const body = (await response.json()) as { ok?: boolean };
+                  if (!body.ok) throw new Error("kick");
+                }}
+              />
+            ) : null}
+            {view === "settings" ? (
+              <SettingsPanel
+                volume={volume}
+                onVolumeChange={setVolume}
+                noiseSuppression={noiseSuppression}
+                onNoiseChange={setNoiseSuppression}
+                nightMode={nightMode}
+                onNightChange={toggleNight}
+                connection={radio.connection}
+                powered={radio.powered}
+                onLogin={togglePower}
+                isAdmin={radio.isAdmin}
+                onAdmin={() => setView("admin")}
+                endTone={endTone}
+                onEndToneChange={(next) => {
+                  setEndTone(next);
+                  writeEndToneSettings(next);
+                }}
+                vox={vox}
+                onVoxChange={updateVox}
+                workerUrl={backupUrl}
+                liveKitToken={radio.sessionToken}
+              />
+            ) : null}
+            {view === "admin" ? <AdminPanel adminToken={radio.adminToken} /> : null}
+          </main>
+        </div>
+      </div>
+      <nav
+        aria-label="เมนูหลัก"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-glass-border bg-glass pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-18px_var(--color-foreground)] backdrop-blur-2xl lg:hidden"
+      >
+        <div className="mx-auto grid max-w-lg grid-cols-5 px-2 py-2">
+          {navigation.map((item) => (
+            <NavButton
+              key={item.id}
+              item={item}
+              active={view === item.id}
+              compact
+              onClick={() => {
+                setView(item.id);
+                setMenuOpen(false);
+              }}
+            />
+          ))}
+        </div>
+      </nav>
+      {showAlert ? (
+        <NoticeDialog
+          title="ช่องทางฉุกเฉินยังไม่พร้อม"
+          description="ระบบรับแจ้งเหตุและส่งสัญญาณฉุกเฉินยังไม่ได้เชื่อมต่อ กรุณาใช้ช่องทางฉุกเฉินของหน่วยงานที่ใช้งานได้จริงในขณะนี้"
+          onClose={() => setShowAlert(false)}
+        />
+      ) : null}
+      {showLogin ? (
+        <LoginDialog
+          pending={radio.pending}
+          error={radio.loginError}
+          notice={kickedNotice}
+          onClose={() => setShowLogin(false)}
+          onSubmit={async (callsign, accessCode, priorityCode, asAdmin) => {
+            const opened = await radio.powerOn(callsign, accessCode, priorityCode, asAdmin);
+            if (opened) {
+              setShowLogin(false);
+              setKickedNotice(null);
+            }
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function BrandBlock() {
+  return (
+    <div className="flex items-center gap-3 px-2">
+      <img
+        src="/logo-128.webp"
+        alt="ตรามูลนิธิเซิ่งหมู่ธารน้ำใจ"
+        className="size-12 shrink-0 rounded-2xl bg-white object-contain"
+      />
+      <div className="min-w-0">
+        <p className="text-xs font-semibold text-primary-foreground/70">ช่องสื่อสารภายใน</p>
+        <p className="mt-1 text-sm font-bold leading-snug">มูลนิธิเซิ่งหมู่ธารน้ำใจ</p>
+      </div>
+    </div>
+  );
+}
+
+function NavButton({
+  item,
+  active,
+  onClick,
+  desktop = false,
+  compact = false,
+}: {
+  item: (typeof navigation)[number];
+  active: boolean;
+  onClick: () => void;
+  desktop?: boolean;
+  compact?: boolean;
+}) {
+  const Icon = item.icon;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={
+        compact
+          ? `h-14 min-w-0 flex-col gap-1 rounded-xl px-1 text-[10px] leading-tight ${active ? "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground" : "text-muted-foreground"}`
+          : desktop
+            ? `h-12 justify-start rounded-xl px-3 ${active ? "bg-primary-foreground/12 text-primary-foreground hover:bg-primary-foreground/15 hover:text-primary-foreground" : "text-primary-foreground/75 hover:bg-primary-foreground/10 hover:text-primary-foreground"}`
+            : `h-12 justify-start rounded-xl px-3 ${active ? "bg-secondary text-primary" : "text-foreground"}`
+      }
+    >
+      <Icon className={compact ? "size-5" : "size-[18px]"} aria-hidden="true" />
+      <span className={compact ? "max-w-full truncate" : ""}>{item.label}</span>
+    </Button>
+  );
+}
+
+function readNight(): boolean {
+  if (typeof localStorage === "undefined") return true;
+  const value = localStorage.getItem(NIGHT_KEY);
+  return value === null || value === "true";
+}
+
+function iosDevice(): boolean {
+  return (
+    /iPad|iPhone|iPod/u.test(navigator.userAgent) ||
+    (navigator.maxTouchPoints > 1 && /Macintosh/u.test(navigator.userAgent))
+  );
+}

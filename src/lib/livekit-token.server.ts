@@ -6,6 +6,7 @@ import {
   normalizeRoomName,
   type RadioAccessDenial,
 } from "@/lib/radio-access";
+import type { RadioRole } from "@/lib/radio-types";
 
 export const DEFAULT_RADIO_ROOM = "rescue-takbai";
 const TOKEN_TTL = "6h";
@@ -48,18 +49,24 @@ export function readRadioServerConfig(env: EnvSource = process.env): RadioServer
 export async function createLiveKitParticipantToken(
   config: RadioServerConfig,
   identity: string,
+  options?: { role?: RadioRole; admin?: boolean },
 ): Promise<string> {
+  const role = options?.role ?? "regular";
   const token = new AccessToken(config.apiKey, config.apiSecret, {
     identity,
     name: identity,
     ttl: TOKEN_TTL,
+    attributes: {
+      radioRole: role,
+      radioAdmin: options?.admin ? "1" : "0",
+    },
   });
   token.addGrant({
     roomJoin: true,
     room: config.room,
     canPublish: true,
     canSubscribe: true,
-    canPublishData: false,
+    canPublishData: true,
     canPublishSources: [TrackSource.MICROPHONE],
   });
   return token.toJwt();
@@ -92,43 +99,6 @@ export async function issueRadioToken(
 }
 
 export async function handleRadioTokenRequest(request: Request): Promise<Response> {
-  let payload: unknown;
-  try {
-    const text = await request.text();
-    if (text.length === 0 || text.length > 4096) {
-      return tokenJson({ ok: false, error: "invalid_request" }, 400);
-    }
-    payload = JSON.parse(text) as unknown;
-  } catch {
-    return tokenJson({ ok: false, error: "invalid_request" }, 400);
-  }
-
-  const record =
-    payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
-  const callsign = typeof record?.["callsign"] === "string" ? record["callsign"] : "";
-  const accessCode = typeof record?.["accessCode"] === "string" ? record["accessCode"] : "";
-  const result = await issueRadioToken(readRadioServerConfig(), { callsign, accessCode });
-  if (!result.ok) {
-    return tokenJson({ ok: false, error: result.error }, result.status);
-  }
-  return tokenJson(
-    {
-      ok: true,
-      token: result.token,
-      url: result.url,
-      room: result.room,
-      identity: result.identity,
-    },
-    200,
-  );
-}
-
-function tokenJson(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    },
-  });
+  const { handleRadioToken } = await import("@/lib/radio-handlers.server");
+  return handleRadioToken(request);
 }

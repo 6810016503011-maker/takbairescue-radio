@@ -2,7 +2,7 @@
 
 หน้าจอควบคุมวิทยุสำหรับทีมอาสากู้ภัย สร้างด้วย TanStack Start, React, TypeScript และ Tailwind CSS รองรับหน้าจอมือถือและคอมพิวเตอร์ พร้อมโหมดกลางคืน
 
-> **สถานะสำคัญ:** ตั้งค่า LiveKit และรหัสเข้าเครื่องตาม [SETUP-TH.md](./SETUP-TH.md) แล้ว หน้านี้เข้าห้องเสียงจริงได้ ไมโครโฟนปิดไว้จนกว่าจะกดค้างที่ปุ่มพูด และกฎเดิมยังบังคับว่าต้องเชื่อมต่อและเปิดเครื่องพร้อมกันก่อนจึงส่งเสียงได้ ปุ่มแจ้งเหตุ รายชื่อกำลังพล และบันทึกการสื่อสารยังไม่มีระบบหลังบ้าน อย่าใช้แอปนี้แทนช่องทางฉุกเฉินของหน่วยงาน
+> **สถานะสำคัญ:** ตั้งค่า LiveKit และรหัสเข้าเครื่องตาม [SETUP-TH.md](./SETUP-TH.md) แล้ว หน้านี้เข้าห้องเสียงจริงได้ ไมโครโฟนเปิดเฉพาะตอนกดค้างเพื่อพูด และต้องเชื่อมต่อกับเปิดเครื่องพร้อมกันก่อนจึงส่งเสียงได้ พูดได้ทีละคน เว้นแต่มีรหัสสิทธิ์พิเศษ ช่องฉุกเฉินยังไม่เชื่อมระบบรับแจ้งเหตุ และแท็บบันทึกการสื่อสารยังเป็นที่ว่าง ผู้ดูแลดูประวัติการพูดได้ในศูนย์ผู้ดูแล อย่าใช้แอปนี้แทนช่องทางฉุกเฉินของหน่วยงาน
 
 ## ความต้องการ
 
@@ -42,23 +42,42 @@ bun run lint
 
 `bun run test` ตรวจกฎความปลอดภัยของ PTT การตรวจรหัสเข้าเครื่อง และการออก token โดยไม่ต้องมีเซิร์ฟเวอร์เสียง `bun run test:e2e` เป็นการทดสอบเบราว์เซอร์ ต้องเปิด `livekit-server --dev` และแอปไว้ก่อน
 
-## เผยแพร่
+## เผยแพร่บน Netlify
 
-ใน Lovable ให้เลือก **Publish** แล้วเผยแพร่การเปลี่ยนแปลง โครงการตั้งค่าการสร้างสำหรับ Cloudflare แล้ว แต่การเผยแพร่ระบบวิทยุจริงยังต้องเพิ่มบริการต้นทางที่ขาดอยู่ก่อน หากนำไปโฮสต์เอง โปรดกำหนดผู้ให้บริการและขั้นตอนเผยแพร่ตามคู่มือ self-hosting ของ TanStack Start/Lovable; โครงการนี้ยังไม่ได้กำหนดคำสั่ง Deploy เฉพาะผู้ให้บริการ
+โปรเจกต์สร้างด้วย `vite build` และปลั๊กอิน `@netlify/vite-plugin` ซึ่งเขียนฟังก์ชันเซิร์ฟเวอร์ตัวเดียวที่รับเส้นทาง `/*` ไฟล์ `netlify.toml` ตั้งค่า publish เป็น `dist/client` อย่าสั่ง deploy จากที่นี่ถ้ายังไม่ได้ตรวจค่า env บน Netlify
+
+```bash
+bun install
+bun run test
+bun run build
+```
+
+บน Netlify ให้เชื่อม repo แล้วปล่อยให้ใช้คำสั่งใน `netlify.toml` สถานะเซิร์ฟเวอร์ (ค่า LiveKit ที่ไม่ได้ล็อกด้วย env, รหัสที่แฮช, รายชื่อที่ถูกระงับ, ประวัติการพูด, เซสชัน) เก็บใน Netlify Blobs ชื่อ `rescue-radio` ข้อมูล blob ของเว็บที่ออนไลน์อยู่เดิมใช้โครงคนละแบบ จึงต้องตั้งค่าใหม่ผ่าน env หรือหน้า `/setup`
 
 ## Environment variables
 
-ชื่อค่าอยู่ใน `.env.example` ไฟล์ `.env` จริงห้ามส่งต่อและห้ามใส่ใน git รหัสลับ `LIVEKIT_API_SECRET` อยู่ฝั่งเซิร์ฟเวอร์เท่านั้น ไม่มี prefix `VITE_`
+ชื่อค่าอยู่ใน `.env.example` ไฟล์ `.env` จริงห้ามส่งต่อและห้ามใส่ใน git ไม่มีตัวแปรเหล่านี้ที่มี prefix `VITE_`
 
 | ชื่อ | ใช้ทำอะไร |
 | --- | --- |
-| `LIVEKIT_URL` | ที่อยู่ WebSocket ของ LiveKit |
-| `LIVEKIT_API_KEY` | คีย์สำหรับเซ็น token |
-| `LIVEKIT_API_SECRET` | รหัสลับสำหรับเซ็น token |
-| `RADIO_ACCESS_CODE` | รหัสเข้าเครื่องที่ทั้งทีมใช้ร่วมกัน |
-| `LIVEKIT_ROOM` | ชื่อห้องเสียงห้องเดียว ค่าเริ่มต้น `rescue-takbai` |
+| `LIVEKIT_URL` | ที่อยู่ WebSocket ของ LiveKit ถ้าตั้งคู่กับคีย์และรหัสลับ จะล็อกหน้า `/setup` |
+| `LIVEKIT_API_KEY` | คีย์สำหรับเซ็น token อยู่ฝั่งเซิร์ฟเวอร์ |
+| `LIVEKIT_API_SECRET` | รหัสลับสำหรับเซ็น token อยู่ฝั่งเซิร์ฟเวอร์ |
+| `LIVEKIT_ROOM` | ชื่อห้องเสียง ค่าเริ่มต้น `rescue-takbai` |
+| `RADIO_ACCESS_CODE` | รหัสทีมร่วม ถ้าเว้นว่าง ใช้รหัสที่บันทึกจาก `/setup` |
+| `RADIO_PRIORITY_CODE` | รหัสสิทธิ์แทรกช่อง ถ้าเว้นว่าง ใช้ค่าที่บันทึกไว้ |
+| `RADIO_ADMIN_PIN` | รหัสผู้ดูแลอย่างน้อย 10 ตัว ใช้เมื่อหน้าตั้งค่าถูกล็อกด้วย env |
+| `BACKUP_WS_URL` | ที่อยู่ WebSocket ของช่องสื่อสารสำรอง |
+| `BACKUP_WS_SECRET` | รหัสสำหรับเซ็นตั๋วเข้าช่องสำรองและการแจ้งเตือน |
+| `ZELLO_BRIDGE_URL` | ที่อยู่สะพาน Zello แอปจะดึง `{url}/status` |
 
-วิธีสมัคร LiveKit Cloud และวางค่าเหล่านี้เขียนไว้ใน [SETUP-TH.md](./SETUP-TH.md) เวลาโฮสต์ ให้ใส่ชื่อเดียวกันนี้ในช่อง Secrets ของโฮสต์ อย่าเขียนค่าจริงลงในโค้ด
+ถ้าตั้ง `LIVEKIT_URL`, `LIVEKIT_API_KEY` และ `LIVEKIT_API_SECRET` ครบ หน้า `/setup` จะแก้ค่า LiveKit ไม่ได้ (`fromEnv: true`) รหัสทีม รหัสสิทธิ์พิเศษ และรหัสผู้ดูแลยังอ่านจาก env ตามตาราง ถ้า env ว่างจึงค่อยอ่านค่าที่แฮชไว้ใน Blobs
+
+ก่อนสลับโปรดักชันมาที่โค้ดนี้ ต้องตั้งอย่างน้อย `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `RADIO_ACCESS_CODE`, `RADIO_ADMIN_PIN` (ยาวอย่างน้อย 10 ตัว) และถ้าจะใช้ช่องสำรองหรือ Zello ให้ตั้ง `BACKUP_WS_URL`, `BACKUP_WS_SECRET`, `ZELLO_BRIDGE_URL` ด้วย รายละเอียดภาษาไทยอยู่ใน [SETUP-TH.md](./SETUP-TH.md)
+
+## English
+
+This is the Tak Bai rescue push-to-talk console. `bun run build` (or `npm run build`) emits the Netlify site: static files in `dist/client` and one server function for `/*`. Do not deploy from this repo until the Netlify env vars above are set. LiveKit env vars lock `/setup`. Codes are hashed. Session tokens use an httpOnly cookie plus `sessionStorage`, not `localStorage`. `GET` on write-only APIs returns JSON 405.
 
 ## โครงสร้างโฟลเดอร์หลัก
 

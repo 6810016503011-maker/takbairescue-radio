@@ -124,6 +124,21 @@
   }
 }
 
+.radio-hold,
+.radio-hold * {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.radio-hold-surface {
+  touch-action: manipulation;
+}
+
+.radio-hold-press {
+  touch-action: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
