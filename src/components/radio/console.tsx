@@ -17,6 +17,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { backupStatusLabel, useBackupChannel } from "@/hooks/use-backup-channel";
 import { useLiveKitRadio } from "@/hooks/use-livekit-radio";
+import { useAudioLevels } from "@/hooks/use-audio-levels";
+import { useHardwarePtt } from "@/hooks/use-hardware-ptt";
 import {
   playEndTone,
   primeEndTone,
@@ -310,6 +312,36 @@ export function RadioConsole() {
         : radio.pttEnabled;
   const sending = channel === "backup" ? backup.transmitting : radio.transmitting;
 
+  // Same handler for the on-screen PTT button and the hardware PTT key.
+  const handlePttHeld = (held: boolean) => {
+    if (held) {
+      notifyTalk({
+        workerUrl: backupUrl ?? "",
+        liveKitToken: radio.sessionToken,
+        channel:
+          channel === "backup" ? "ช่องสื่อสารสำรอง" : channel === "zello" ? "Zello" : "ช่องหลัก",
+      });
+    }
+    if (channel === "backup" && backupUrl) backup.setHeld(held);
+    else radio.setPttHeld(held);
+  };
+  const hardwarePtt = useHardwarePtt({
+    onHeld: handlePttHeld,
+    canPress: panelPtt && radio.canTransmit,
+  });
+  const onBackup = channel === "backup" && Boolean(backupUrl);
+  const meterLevels = useAudioLevels({
+    enabled: radio.powered,
+    txActive: sending,
+    getTracks: radio.getMeterTracks,
+    external: onBackup
+      ? {
+          rx: backup.status === "receiving" ? backup.levels.rx : 0,
+          tx: backup.transmitting ? backup.levels.tx : 0,
+        }
+      : null,
+  });
+
   return (
     <div
       className={
@@ -447,22 +479,7 @@ export function RadioConsole() {
                 activeSpeaker={radio.activeSpeaker}
                 callsign={radio.callsign}
                 statusMessage={radio.statusMessage}
-                onPttHeld={(held) => {
-                  if (held) {
-                    notifyTalk({
-                      workerUrl: backupUrl ?? "",
-                      liveKitToken: radio.sessionToken,
-                      channel:
-                        channel === "backup"
-                          ? "ช่องสื่อสารสำรอง"
-                          : channel === "zello"
-                            ? "Zello"
-                            : "ช่องหลัก",
-                    });
-                  }
-                  if (channel === "backup" && backupUrl) backup.setHeld(held);
-                  else radio.setPttHeld(held);
-                }}
+                onPttHeld={handlePttHeld}
                 channel={channel}
                 backupEnabled={Boolean(backupUrl)}
                 zelloEnabled={Boolean(zelloUrl)}
@@ -473,7 +490,7 @@ export function RadioConsole() {
                       ? zelloStatusText(zello, Boolean(zelloUrl))
                       : null
                 }
-                meterLevels={channel === "backup" ? backup.levels : null}
+                meterLevels={meterLevels}
                 onChannel={selectChannel}
                 onPower={togglePower}
                 onSignOut={() => void radio.signOut()}
@@ -546,6 +563,7 @@ export function RadioConsole() {
                 onVoxChange={updateVox}
                 workerUrl={backupUrl}
                 liveKitToken={radio.sessionToken}
+                hardwarePtt={hardwarePtt}
               />
             ) : null}
             {view === "admin" ? <AdminPanel adminToken={radio.adminToken} /> : null}
