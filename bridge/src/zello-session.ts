@@ -90,6 +90,7 @@ export class ZelloSession {
       packet_duration: header.frameSizeMs,
     });
     const streamId = Number(response["stream_id"]);
+    if (Number.isInteger(streamId)) console.info(`Zello start_stream accepted stream=${streamId}`);
     if (!Number.isInteger(streamId)) {
       throw new Error(`Zello start_stream failed: ${String(response["error"] ?? "no stream id")}`);
     }
@@ -106,11 +107,15 @@ export class ZelloSession {
     const streamId = this.outgoingStreamId;
     this.outgoingStreamId = null;
     if (streamId === null) return;
-    await this.request({
+    const response = await this.request({
       command: "stop_stream",
       stream_id: streamId,
       channel: this.options.channel,
-    }).catch(() => undefined);
+    }).catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }) as Record<string, unknown>);
+    const error = response["error"];
+    console.info(
+      `Zello stop_stream stream=${streamId} ${typeof error === "string" ? `error=${error}` : `success=${String(response["success"] ?? "-")}`}`,
+    );
   }
 
   close(): void {
@@ -154,6 +159,12 @@ export class ZelloSession {
       const resolve = this.pending.get(seq);
       this.pending.delete(seq);
       resolve?.(message);
+    }
+    if (typeof message["error"] === "string" || message["command"] === "on_error") {
+      // Surface Zello rejections (e.g. a stream the server closed) instead of failing silently.
+      console.warn(
+        `Zello error command=${String(message["command"] ?? "-")} seq=${String(seq ?? "-")} error=${String(message["error"] ?? "-")}`,
+      );
     }
     if (message["command"] === "on_stream_start") {
       const from = typeof message["from"] === "string" ? message["from"] : "";
