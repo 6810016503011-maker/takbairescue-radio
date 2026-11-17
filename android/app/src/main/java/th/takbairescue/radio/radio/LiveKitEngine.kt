@@ -36,6 +36,7 @@ import th.takbairescue.radio.core.LevelMeter
 import th.takbairescue.radio.core.MemberStatus
 import th.takbairescue.radio.core.RadioMember
 import th.takbairescue.radio.core.RadioRole
+import io.livekit.android.util.flow
 import th.takbairescue.radio.core.mapLiveKitConnection
 import th.takbairescue.radio.core.memberRoleOf
 import th.takbairescue.radio.net.PowerCommand
@@ -135,7 +136,11 @@ class LiveKitEngine(
         room = r
         pttHeld = false
         publish(liveKitState = "connecting")
-        eventsJob = scope.launch { r.events.events.collect { onEvent(r, it) } }
+        eventsJob = scope.launch {
+            // Room.state is the source of truth (connect() can return late on slow devices).
+            launch { r::state.flow.collect { st -> if (room === r) publish(liveKitState = st.name.lowercase()) } }
+            r.events.events.collect { onEvent(r, it) }
+        }
         micJob = scope.launch { for (u in micKick) applyMic() }
         meterJob = scope.launch { meterLoop() }
         return try {
