@@ -11,9 +11,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import th.takbairescue.radio.ptt.PttKeys
 import th.takbairescue.radio.radio.RadioController
 import th.takbairescue.radio.radio.RadioService
+import th.takbairescue.radio.ui.IntroScreen
 import th.takbairescue.radio.ui.RadioApp
 
 class MainActivity : ComponentActivity() {
@@ -23,12 +25,38 @@ class MainActivity : ComponentActivity() {
         permissionCallback?.invoke(); permissionCallback = null
     }
 
+    private val showIntro = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen() // white + badge system splash (Android 12+ API, compat below) -> no blank flash
         super.onCreate(savedInstanceState)
         RadioController.init(this)
+        showIntro.value = shouldPlayIntro(savedInstanceState)
+        if (showIntro.value) introPlayedThisProcess = true
         handleIntent(intent)
-        setContent { RadioApp(this) }
+        setContent {
+            if (showIntro.value) IntroScreen { showIntro.value = false; afterIntro() }
+            else RadioApp(this)
+        }
+        if (!showIntro.value) afterIntro()
+    }
+
+    private fun afterIntro() {
         if (!RadioController.prefs.readinessSeen) requestCorePermissions {}
+    }
+
+    /**
+     * Intro video only on a true cold launch from the launcher icon: not on recreate, not when the
+     * process already runs (service alive / reopened from background), not from the notification,
+     * PTT, boot or test intents. The radio service never waits for it.
+     */
+    private fun shouldPlayIntro(savedInstanceState: Bundle?): Boolean {
+        if (savedInstanceState != null || introPlayedThisProcess || RadioService.running) return false
+        val i = intent ?: return false
+        if (i.action != Intent.ACTION_MAIN || i.hasCategory(Intent.CATEGORY_LAUNCHER).not()) return false
+        if ((i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false
+        if (i.hasExtra("test_callsign") || i.hasExtra("server")) return false
+        return true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -92,6 +120,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Process-wide: the intro plays at most once per process (cold start). */
+        @Volatile var introPlayedThisProcess = false
         const val ACTION_CONFIRM_OFF = "th.takbairescue.radio.CONFIRM_OFF"
         const val ACTION_POWER_ON = "th.takbairescue.radio.POWER_ON"
     }

@@ -3,4 +3,11 @@
         <item name="android:windowBackground">@android:color/white</item>
         <item name="android:statusBarColor">@color/brand_navy</item>
     </style>
+
+    <!-- Launch theme: white system splash with the badge (Android 12+ API, compat below), then Theme.Radio. -->
+    <style name="Theme.Radio.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@android:color/white</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_badge</item>
+        <item name="postSplashScreenTheme">@style/Theme.Radio</item>
+    </style>
 </resources>

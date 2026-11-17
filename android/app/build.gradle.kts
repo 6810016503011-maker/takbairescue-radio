@@ -44,9 +44,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            isMinifyEnabled = false // full build, no R8 (owner's choice)
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
         debug {
@@ -54,7 +52,7 @@ android {
             versionNameSuffix = "-debug"
             buildConfigField("boolean", "TEST_HOOKS", "true")
         }
-        // Same R8 config as release, debug-signed, all ABIs: emulator smoke test of the minified build.
+        // Same config as release, debug-signed, all ABIs: emulator smoke test of the release build.
         create("check") {
             initWith(getByName("release"))
             applicationIdSuffix = ".check"
@@ -102,6 +100,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.lifecycle:lifecycle-service:2.9.4")
     implementation("androidx.media:media:1.7.1")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation(platform("androidx.compose:compose-bom:2025.10.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")

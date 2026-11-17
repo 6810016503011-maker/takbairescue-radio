@@ -34,6 +34,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.Radio.Starting"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
