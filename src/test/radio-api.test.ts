@@ -386,6 +386,83 @@ describe("api methods and radio session", () => {
     expect(denied.status).toBe(403);
     expect(await denied.json()).toEqual({ ok: false, error: "banned" });
   });
+
+  it("lets an admin send a radio power command that devices can read back (native app only)", async () => {
+    useEnv();
+    const sent: Array<{ topic: string; identities: string[]; payload: string }> = [];
+    setRoomGatewayForTests({
+      async list() {
+        return [];
+      },
+      async remove() {
+        return "removed";
+      },
+      async sendData(_room, payload, topic, identities) {
+        sent.push({ topic, identities, payload: new TextDecoder().decode(payload) });
+        return true;
+      },
+    });
+    const post = (body: unknown) =>
+      handleRadioAdmin(
+        new Request("http://radio.test/api/radio-admin", {
+          method: "POST",
+          body: JSON.stringify(body),
+        }),
+      );
+    const adminLogin = await handleRadioToken(
+      new Request("http://radio.test/api/radio-token", {
+        method: "POST",
+        body: JSON.stringify({ callsign: "boss", accessCode: "admin-pin-10", asAdmin: true }),
+      }),
+    );
+    const admin = (await adminLogin.json()) as { token: string };
+    const unitLogin = await handleRadioToken(
+      new Request("http://radio.test/api/radio-token", {
+        method: "POST",
+        body: JSON.stringify({ callsign: "unit-1", accessCode: "team-code" }),
+      }),
+    );
+    const unit = (await unitLogin.json()) as { token: string };
+
+    expect(await (await post({ action: "control", token: unit.token })).json()).toEqual({
+      ok: true,
+      control: null,
+    });
+    const refused = await post({
+      action: "radio-power",
+      token: unit.token,
+      callsign: "unit-1",
+      enabled: false,
+    });
+    expect(refused.status).toBe(401);
+
+    const off = await post({
+      action: "radio-power",
+      token: admin.token,
+      callsign: "unit-1",
+      enabled: false,
+    });
+    const offBody = (await off.json()) as { ok: boolean; id: string; delivered: boolean };
+    expect(offBody).toMatchObject({ ok: true, power: "off", target: "unit-1", delivered: true });
+    expect(sent[0]).toMatchObject({ topic: "control", identities: ["unit-1"] });
+    expect(JSON.parse(sent[0]!.payload)).toMatchObject({ t: "power", on: false, id: offBody.id });
+
+    const read = (await (await post({ action: "control", token: unit.token })).json()) as {
+      control: { power: string; id: string };
+    };
+    expect(read.control).toMatchObject({ power: "off", id: offBody.id });
+
+    await post({ action: "radio-power", token: admin.token, callsign: "*", enabled: true });
+    expect(sent[1]).toMatchObject({ topic: "control", identities: [] });
+    const after = (await (await post({ action: "control", token: unit.token })).json()) as {
+      control: { power: string };
+    };
+    expect(after.control.power).toBe("on");
+    expect((await post({ action: "control", token: "bad" })).status).toBe(401);
+    expect(
+      (await post({ action: "radio-power", token: admin.token, callsign: "unit-1" })).status,
+    ).toBe(400);
+  });
 });
 
 describe("security headers", () => {

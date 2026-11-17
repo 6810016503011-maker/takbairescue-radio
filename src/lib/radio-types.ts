@@ -36,6 +36,13 @@ export type FloorRecord = {
   at: number;
 };
 
+/** Remote radio power command for the native app (keyed by callsign, or "*" for every device). */
+export type PowerRecord = {
+  power: "on" | "off";
+  id: string;
+  at: number;
+};
+
 export type RadioState = {
   config: StoredRadioConfig | null;
   personal: Record<string, HashedSecret>;
@@ -44,8 +51,11 @@ export type RadioState = {
   sessions: Record<string, RadioSessionRecord>;
   floor: FloorRecord | null;
   sharedCodeEnabled: boolean;
+  /** Optional: only the native Android app reads this (web ignores it). */
+  control?: Record<string, PowerRecord>;
 };
 
+export const CONTROL_LIMIT = 300;
 export const BAN_LIST_LIMIT = 200;
 export const HISTORY_LIMIT = 100;
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
