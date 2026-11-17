@@ -111,7 +111,13 @@ function makePatch(options?: { maxTalkMs?: number; releaseHangMs?: number; silen
     }
   }
 
-  return { patch, calls, advance, floors, talk };
+  /** Simulate a blocked event loop: time passes without timers firing, then they all fire late. */
+  function stall(ms: number): void {
+    now += ms;
+    advance(0);
+  }
+
+  return { patch, calls, advance, floors, talk, stall };
 }
 
 describe("pcm silence", () => {
@@ -203,6 +209,16 @@ describe("cross patch hangups", () => {
     assert.equal(patch.state.holder, "idle");
     patch.livekitFrame("อาสา", loudPcm(160));
     assert.equal(patch.state.holder, "idle");
+  });
+
+  it("catches up after an event-loop stall instead of dropping the backlog", async () => {
+    const { patch, calls, stall } = makePatch();
+    patch.livekitStart("อาสา", false);
+    await flush();
+    const before = calls.zelloSend;
+    for (let index = 0; index < 20; index += 1) patch.livekitFrame("อาสา", loudPcm(320));
+    stall(400); // one late tick covering 400 ms
+    assert.ok(calls.zelloSend - before >= 20, `sent ${calls.zelloSend - before}`);
   });
 
   it("paces a burst of queued frames to Zello in real time", async () => {
