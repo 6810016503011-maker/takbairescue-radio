@@ -39,6 +39,11 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         // Debug builds only: point the app at the test Worker (adb shell am start ... --es server URL).
         if (BuildConfig.DEBUG) intent?.getStringExtra("server")?.let { RadioController.prefs.serverUrl = it }
+        // Debug builds only: emulator test login (typing through the emulator IME is unreliable).
+        if (BuildConfig.DEBUG) {
+            val cs = intent?.getStringExtra("test_callsign"); val code = intent?.getStringExtra("test_code")
+            if (!cs.isNullOrBlank() && !code.isNullOrBlank()) RadioController.login(cs, code, "", false)
+        }
         when (intent?.action) {
             ACTION_CONFIRM_OFF -> confirmOff.value = true
             ACTION_POWER_ON -> if (!RadioController.ui.value.powered) RadioController.powerOn(fromUser = false)
