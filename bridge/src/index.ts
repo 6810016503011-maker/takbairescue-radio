@@ -88,7 +88,9 @@ async function runLiveKit(config: BridgeConfig, signal: AbortSignal): Promise<vo
     onTalkStart: (speaker, priority) => patch.livekitStart(speaker, priority),
     onPcm: (speaker, pcm) => patch.livekitFrame(speaker, pcm),
     onTalkStop: (speaker) => patch.livekitStop(speaker),
-    onClose: () => undefined,
+    onClose: () => {
+      sessions.patch?.releaseAll();
+    },
   });
   sessions.livekit = session;
   livekit = "connecting";
@@ -120,6 +122,7 @@ async function runZello(config: BridgeConfig, signal: AbortSignal): Promise<void
       onStreamStop: (streamId) => patch.zelloStop(streamId),
       onClose: () => {
         zello = "disconnected";
+        sessions.patch?.releaseAll();
       },
     },
   );

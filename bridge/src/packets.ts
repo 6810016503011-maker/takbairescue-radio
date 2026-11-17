@@ -62,3 +62,14 @@ export function takePcmFrames(pending: number[], incoming: ArrayLike<number>, fr
   }
   return frames;
 }
+
+/** True when RMS is below threshold (default ~-36 dBFS on 16-bit PCM). */
+export function pcmIsSilent(pcm: ArrayLike<number>, threshold = 512): boolean {
+  if (pcm.length === 0) return true;
+  let sum = 0;
+  for (let index = 0; index < pcm.length; index += 1) {
+    const sample = pcm[index] ?? 0;
+    sum += sample * sample;
+  }
+  return Math.sqrt(sum / pcm.length) < threshold;
+}

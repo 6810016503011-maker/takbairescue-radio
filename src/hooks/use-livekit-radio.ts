@@ -20,6 +20,7 @@ import {
 } from "@/lib/request-radio-token";
 import type { RadioRole } from "@/lib/radio-types";
 import { stepVox, VOX_THRESHOLDS, type VoxMoment, type VoxSettings } from "@/lib/vox";
+import { clearActiveIfIdentity, micLive, pickActiveSpeaker } from "@/lib/livekit-talk-state";
 
 type LiveKitRoom = import("livekit-client").Room;
 type RemoteAudioTrack = {
@@ -589,7 +590,7 @@ async function connectRoom(input: {
   refreshParticipants: (room: LiveKitRoom) => void;
   refreshFloor: (room: LiveKitRoom | null) => void;
   setCallsign: (value: string | null) => void;
-  setActiveSpeaker: (value: string | null) => void;
+  setActiveSpeaker: (value: string | null | ((current: string | null) => string | null)) => void;
   setStatusMessage: (value: string | null) => void;
   powerOff: () => Promise<void>;
   onEnded: (event: { identity: string; transmissionId?: string }) => void;
@@ -636,13 +637,19 @@ async function connectRoom(input: {
     input.refreshFloor(room);
     input.refreshParticipants(room);
   });
-  room.on(RoomEvent.TrackUnsubscribed, (track) => {
+  room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
     for (const element of track.detach()) element.remove();
+    if (publication.source === Track.Source.Microphone && !participant.isLocal) {
+      input.onEnded({ identity: participant.identity });
+      input.setActiveSpeaker((current) => clearActiveIfIdentity(current, participant.identity));
+    }
     input.refreshFloor(room);
+    input.refreshParticipants(room);
   });
   room.on(RoomEvent.TrackMuted, (publication, participant) => {
     if (publication.source === Track.Source.Microphone && !participant.isLocal) {
       input.onEnded({ identity: participant.identity });
+      input.setActiveSpeaker((current) => clearActiveIfIdentity(current, participant.identity));
     }
     input.refreshFloor(room);
     input.refreshParticipants(room);
@@ -663,11 +670,12 @@ async function connectRoom(input: {
   room.on(RoomEvent.ParticipantConnected, () => input.refreshParticipants(room));
   room.on(RoomEvent.ParticipantDisconnected, (participant) => {
     input.onEnded({ identity: participant.identity });
+    input.setActiveSpeaker((current) => clearActiveIfIdentity(current, participant.identity));
     input.refreshParticipants(room);
     input.refreshFloor(room);
   });
   room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
-    input.setActiveSpeaker(speakers[0]?.identity ?? null);
+    input.setActiveSpeaker(pickActiveSpeaker(speakers));
     input.refreshParticipants(room);
   });
 
@@ -710,15 +718,6 @@ function readTransmitters(room: LiveKitRoom | null): {
     });
   }
   return { localMicLive: micLive(room.localParticipant), remote };
-}
-
-function micLive(participant: ParticipantLike): boolean {
-  for (const publication of participant.trackPublications.values()) {
-    if (publication.source !== "microphone" || publication.isMuted) continue;
-    const track = publication.track?.mediaStreamTrack;
-    if (publication.track && track?.readyState !== "ended") return true;
-  }
-  return false;
 }
 
 type VoxHardware = {

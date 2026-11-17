@@ -1,18 +1,37 @@
 import type { Floor } from "./floor.js";
 import { idleFloor, stepFloor } from "./floor.js";
-import { takePcmFrames } from "./packets.js";
+import { pcmIsSilent, takePcmFrames } from "./packets.js";
 import type { CodecHeader } from "./packets.js";
 
-const HANG_MS = 700;
+export const LIVEKIT_HANG_MS = 800;
+export const ZELLO_HANG_MS = 1000;
+export const MAX_TALK_MS = 90_000;
+
+export type PatchClock = {
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (id: unknown) => void;
+};
+
+const defaultClock: PatchClock = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+};
 
 export class CrossPatch {
   private floor: Floor = idleFloor();
   private pending: number[] = [];
   private outbound: Uint8Array[] = [];
   private starting = false;
-  private hang: ReturnType<typeof setTimeout> | null = null;
+  private livekitHang: unknown = null;
+  private zelloHang: unknown = null;
+  private maxTalk: unknown = null;
   private incomingStreamId: number | null = null;
   private readonly priorities = new Map<string, boolean>();
+  private readonly livekitArmed = new Set<string>();
+  private readonly clock: PatchClock;
+  private readonly livekitHangMs: number;
+  private readonly zelloHangMs: number;
+  private readonly maxTalkMs: number;
 
   constructor(
     private readonly ports: {
@@ -29,7 +48,18 @@ export class CrossPatch {
       decode: (opus: Uint8Array) => Int16Array;
       onFloor: (floor: Floor) => void;
     },
-  ) {}
+    options?: {
+      livekitHangMs?: number;
+      zelloHangMs?: number;
+      maxTalkMs?: number;
+      clock?: PatchClock;
+    },
+  ) {
+    this.clock = options?.clock ?? defaultClock;
+    this.livekitHangMs = options?.livekitHangMs ?? LIVEKIT_HANG_MS;
+    this.zelloHangMs = options?.zelloHangMs ?? ZELLO_HANG_MS;
+    this.maxTalkMs = options?.maxTalkMs ?? MAX_TALK_MS;
+  }
 
   get state(): Floor {
     return this.floor;
@@ -37,11 +67,19 @@ export class CrossPatch {
 
   livekitStart(speaker: string, priority: boolean): void {
     this.priorities.set(speaker, priority);
+    this.livekitArmed.add(speaker);
     this.apply({ type: "livekit-start", speaker, priority });
+    if (this.floor.holder === "livekit" && this.floor.speaker === speaker) {
+      this.bumpLivekitHang(speaker);
+      this.ensureMaxTalk();
+    }
   }
 
   livekitFrame(speaker: string, pcm: Int16Array): void {
+    if (!this.livekitArmed.has(speaker)) return;
+    const silent = pcmIsSilent(pcm);
     if (this.floor.holder !== "livekit" || this.floor.speaker !== speaker) {
+      if (silent) return;
       this.apply({
         type: "livekit-start",
         speaker,
@@ -49,32 +87,49 @@ export class CrossPatch {
       });
     }
     if (this.floor.holder !== "livekit" || this.floor.speaker !== speaker) return;
-    this.bumpHang(speaker);
+    let heard = false;
     for (const frame of takePcmFrames(this.pending, pcm, this.ports.frameSamples)) {
+      if (!pcmIsSilent(frame)) heard = true;
       this.sendToZello(this.ports.encode(frame));
     }
+    if (heard) this.bumpLivekitHang(speaker);
   }
 
   livekitStop(speaker: string): void {
+    this.livekitArmed.delete(speaker);
     this.apply({ type: "livekit-stop", speaker });
   }
 
   zelloStart(speaker: string, streamId: number): void {
     if (speaker.toLowerCase() === this.ports.username.toLowerCase()) return;
-    const before = this.floor.holder;
     this.apply({ type: "zello-start", speaker });
-    if (this.floor.holder === "zello" && before !== "zello") this.incomingStreamId = streamId;
+    if (this.floor.holder === "zello") {
+      this.incomingStreamId = streamId;
+      this.bumpZelloHang();
+      this.ensureMaxTalk();
+    }
   }
 
   zelloAudio(streamId: number, opus: Uint8Array): void {
-    if (this.floor.holder !== "zello" || streamId !== this.incomingStreamId) return;
+    if (this.floor.holder !== "zello") return;
+    if (this.incomingStreamId !== null && streamId !== this.incomingStreamId) {
+      this.incomingStreamId = streamId;
+    }
+    if (streamId !== this.incomingStreamId) return;
+    this.bumpZelloHang();
     const pcm = this.ports.decode(opus);
     void this.ports.livekitSend(pcm).catch((error: unknown) => console.error(error));
   }
 
   zelloStop(streamId: number): void {
-    if (this.floor.holder !== "zello" || streamId !== this.incomingStreamId) return;
+    if (this.floor.holder !== "zello") return;
+    if (this.incomingStreamId !== null && streamId !== this.incomingStreamId) return;
     this.apply({ type: "zello-stop", speaker: this.floor.speaker });
+  }
+
+  releaseAll(): void {
+    this.livekitArmed.clear();
+    this.apply({ type: "reset" });
   }
 
   private apply(event: Parameters<typeof stepFloor>[1]): void {
@@ -86,8 +141,10 @@ export class CrossPatch {
     if (next.effect === "take-livekit") {
       this.pending = [];
       this.outbound = [];
-      if (previous.holder === "zello") void this.ports.livekitStop();
+      if (previous.holder === "zello") void this.ports.livekitStop().catch((error: unknown) => console.error(error));
+      this.clearZelloHang();
       this.starting = true;
+      this.ensureMaxTalk();
       void this.ports
         .zelloStart()
         .then(() => {
@@ -104,14 +161,24 @@ export class CrossPatch {
       return;
     }
     if (next.effect === "take-zello") {
+      this.clearLivekitHang();
+      this.ensureMaxTalk();
       void this.ports.livekitStart().catch((error: unknown) => console.error(error));
       return;
     }
-    this.clearHang();
     this.pending = [];
     this.incomingStreamId = null;
-    if (previous.holder === "livekit") void this.ports.zelloStop();
-    if (previous.holder === "zello") void this.ports.livekitStop();
+    this.starting = false;
+    this.outbound = [];
+    this.clearAllTimers();
+    if (previous.holder === "livekit") {
+      console.info(`Zello stop_stream after ${previous.speaker} released the floor`);
+      void this.ports.zelloStop().catch((error: unknown) => console.error(error));
+    }
+    if (previous.holder === "zello") {
+      console.info(`LiveKit unpublish after Zello speaker ${previous.speaker} stopped`);
+      void this.ports.livekitStop().catch((error: unknown) => console.error(error));
+    }
   }
 
   private sendToZello(opus: Uint8Array): void {
@@ -123,13 +190,52 @@ export class CrossPatch {
     this.ports.zelloSend(opus);
   }
 
-  private bumpHang(speaker: string): void {
-    this.clearHang();
-    this.hang = setTimeout(() => this.livekitStop(speaker), HANG_MS);
+  private bumpLivekitHang(speaker: string): void {
+    this.clearLivekitHang();
+    this.livekitHang = this.clock.setTimeout(() => {
+      this.livekitHang = null;
+      console.info(`LiveKit hang timeout for ${speaker}, sending Zello stop_stream`);
+      this.livekitStop(speaker);
+    }, this.livekitHangMs);
   }
 
-  private clearHang(): void {
-    if (this.hang) clearTimeout(this.hang);
-    this.hang = null;
+  private bumpZelloHang(): void {
+    this.clearZelloHang();
+    this.zelloHang = this.clock.setTimeout(() => {
+      this.zelloHang = null;
+      if (this.floor.holder !== "zello") return;
+      console.info(`Zello packet timeout for ${this.floor.speaker}, unpublishing LiveKit`);
+      this.apply({ type: "zello-stop", speaker: this.floor.speaker });
+    }, this.zelloHangMs);
+  }
+
+  private ensureMaxTalk(): void {
+    if (this.maxTalk !== null) return;
+    this.maxTalk = this.clock.setTimeout(() => {
+      this.maxTalk = null;
+      console.warn("Max talk duration reached, releasing the floor");
+      this.releaseAll();
+    }, this.maxTalkMs);
+  }
+
+  private clearLivekitHang(): void {
+    if (this.livekitHang !== null) this.clock.clearTimeout(this.livekitHang);
+    this.livekitHang = null;
+  }
+
+  private clearZelloHang(): void {
+    if (this.zelloHang !== null) this.clock.clearTimeout(this.zelloHang);
+    this.zelloHang = null;
+  }
+
+  private clearMaxTalk(): void {
+    if (this.maxTalk !== null) this.clock.clearTimeout(this.maxTalk);
+    this.maxTalk = null;
+  }
+
+  private clearAllTimers(): void {
+    this.clearLivekitHang();
+    this.clearZelloHang();
+    this.clearMaxTalk();
   }
 }

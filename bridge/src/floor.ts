@@ -7,7 +7,8 @@ export type FloorEvent =
   | { type: "livekit-start"; speaker: string; priority: boolean }
   | { type: "livekit-stop"; speaker: string }
   | { type: "zello-start"; speaker: string }
-  | { type: "zello-stop"; speaker: string };
+  | { type: "zello-stop"; speaker: string }
+  | { type: "reset" };
 
 export type FloorEffect = "take-livekit" | "take-zello" | "release" | "ignore";
 
@@ -16,6 +17,10 @@ export function idleFloor(): Floor {
 }
 
 export function stepFloor(floor: Floor, event: FloorEvent): { floor: Floor; effect: FloorEffect } {
+  if (event.type === "reset") {
+    if (floor.holder === "idle") return { floor, effect: "ignore" };
+    return { floor: idleFloor(), effect: "release" };
+  }
   if (event.type === "livekit-start") {
     if (floor.holder === "idle") {
       return { floor: { holder: "livekit", speaker: event.speaker, priority: event.priority }, effect: "take-livekit" };
@@ -41,10 +46,16 @@ export function stepFloor(floor: Floor, event: FloorEvent): { floor: Floor; effe
     if (floor.holder === "idle") {
       return { floor: { holder: "zello", speaker: event.speaker }, effect: "take-zello" };
     }
+    if (floor.holder === "zello") {
+      return { floor: { holder: "zello", speaker: event.speaker }, effect: "ignore" };
+    }
     return { floor, effect: "ignore" };
   }
-  if (floor.holder === "zello" && floor.speaker === event.speaker) {
-    return { floor: idleFloor(), effect: "release" };
+  if (event.type === "zello-stop") {
+    if (floor.holder === "zello" && (floor.speaker === event.speaker || event.speaker === "")) {
+      return { floor: idleFloor(), effect: "release" };
+    }
+    return { floor, effect: "ignore" };
   }
   return { floor, effect: "ignore" };
 }

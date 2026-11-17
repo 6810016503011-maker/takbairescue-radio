@@ -11,6 +11,9 @@ import {
   TrackSource,
   type RemoteAudioTrack,
   type RemoteParticipant,
+  type RemoteTrackPublication,
+  type TrackPublication,
+  type Participant,
 } from "@livekit/rtc-node";
 
 import type { BridgeConfig } from "./config.js";
@@ -39,10 +42,29 @@ export class LiveKitSession {
     const token = await this.token();
     const room = new Room();
     this.room = room;
-    room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
-      if (participant.identity === this.config.botIdentity) return;
-      if (track.kind !== TrackKind.KIND_AUDIO) return;
+    room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+      if (!this.isRemoteMic(publication, participant)) return;
+      if (!publication.muted) this.emitTalkStart(participant);
       void this.consume(track as RemoteAudioTrack, participant);
+    });
+    room.on(RoomEvent.TrackUnmuted, (publication, participant) => {
+      if (!this.isRemoteMic(publication, participant)) return;
+      this.emitTalkStart(participant);
+    });
+    room.on(RoomEvent.TrackMuted, (publication, participant) => {
+      if (!this.isRemoteMic(publication, participant)) return;
+      this.events.onTalkStop(participant.identity);
+    });
+    room.on(RoomEvent.TrackUnsubscribed, (_track, publication, participant) => {
+      if (!this.isRemoteMic(publication, participant)) return;
+      this.events.onTalkStop(participant.identity);
+    });
+    room.on(RoomEvent.TrackUnpublished, (publication, participant) => {
+      if (!this.isRemoteMic(publication, participant)) return;
+      this.events.onTalkStop(participant.identity);
+    });
+    room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+      this.events.onTalkStop(participant.identity);
     });
     room.on(RoomEvent.Disconnected, () => this.events.onClose());
     await room.connect(this.config.livekitUrl, token, { autoSubscribe: true, dynacast: false });
@@ -81,10 +103,23 @@ export class LiveKitSession {
     void this.room?.disconnect();
   }
 
+  private emitTalkStart(participant: Participant): void {
+    if (participant.identity === this.config.botIdentity) return;
+    const priority = participant.attributes?.["radioRole"] === "priority";
+    this.events.onTalkStart(participant.identity, priority);
+  }
+
+  private isRemoteMic(publication: TrackPublication | RemoteTrackPublication, participant: Participant): boolean {
+    if (participant.identity === this.config.botIdentity) return false;
+    const kind = publication.kind ?? publication.track?.kind;
+    if (kind !== undefined && kind !== TrackKind.KIND_AUDIO) return false;
+    const source = publication.source;
+    if (source !== undefined && source !== TrackSource.SOURCE_MICROPHONE) return false;
+    return true;
+  }
+
   private async consume(track: RemoteAudioTrack, participant: RemoteParticipant): Promise<void> {
     const speaker = participant.identity;
-    const priority = participant.attributes?.["radioRole"] === "priority";
-    this.events.onTalkStart(speaker, priority);
     const stream = new AudioStream(track, SAMPLE_RATE, 1);
     const reader = stream.getReader();
     try {
