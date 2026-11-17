@@ -69,7 +69,7 @@ bun run build
 | `RADIO_ADMIN_PIN` | รหัสผู้ดูแลอย่างน้อย 10 ตัว ใช้เมื่อหน้าตั้งค่าถูกล็อกด้วย env |
 | `BACKUP_WS_URL` | ที่อยู่ WebSocket ของช่องสื่อสารสำรอง |
 | `BACKUP_WS_SECRET` | รหัสสำหรับเซ็นตั๋วเข้าช่องสำรองและการแจ้งเตือน |
-| `ZELLO_BRIDGE_URL` | ที่อยู่สะพาน Zello แอปจะดึง `{url}/status` |
+| `ZELLO_BRIDGE_URL` | ที่อยู่ HTTPS ของสะพานเสียงในโฟลเดอร์ `bridge/` แอปจะดึง `{url}/status` |
 
 ถ้าตั้ง `LIVEKIT_URL`, `LIVEKIT_API_KEY` และ `LIVEKIT_API_SECRET` ครบ หน้า `/setup` จะแก้ค่า LiveKit ไม่ได้ (`fromEnv: true`) รหัสทีม รหัสสิทธิ์พิเศษ และรหัสผู้ดูแลยังอ่านจาก env ตามตาราง ถ้า env ว่างจึงค่อยอ่านค่าที่แฮชไว้ใน Blobs
 

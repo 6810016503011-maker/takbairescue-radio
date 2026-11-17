@@ -50,7 +50,7 @@ LIVEKIT_ROOM=rescue-takbai
 
 ถ้าใส่ `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` ครบ หน้า `/setup` จะบอกว่าเซิร์ฟเวอร์กำหนดค่าไว้แล้ว และแก้ทับไม่ได้ รหัสผู้ดูแลที่สั้นกว่า 10 ตัวจะใช้ไม่ได้
 
-ก่อนเปลี่ยนเว็บที่ใช้งานจริงมาใช้โค้ดนี้ ให้ตั้งค่าบน Netlify อย่างน้อย 5 ชื่อนี้: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `RADIO_ACCESS_CODE`, `RADIO_ADMIN_PIN` ถ้าทีมใช้ช่องสำรองหรือ Zello ให้ใส่ `BACKUP_WS_URL`, `BACKUP_WS_SECRET`, `ZELLO_BRIDGE_URL` ด้วย ของเก่าที่เก็บใน Netlify Blobs ของเว็บเดิมจะไม่ถูกอ่านโดยอัตโนมัติ
+ก่อนเปลี่ยนเว็บที่ใช้งานจริงมาใช้โค้ดนี้ ให้ตั้งค่าบน Netlify อย่างน้อย 5 ชื่อนี้: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `RADIO_ACCESS_CODE`, `RADIO_ADMIN_PIN` ถ้าทีมใช้ช่องสำรองหรือ Zello ให้ใส่ `BACKUP_WS_URL`, `BACKUP_WS_SECRET`, `ZELLO_BRIDGE_URL` ด้วย `ZELLO_BRIDGE_URL` คือที่อยู่ของโปรแกรมในโฟลเดอร์ `bridge/` ซึ่งต้องเปิดบน Render หรือ Fly แยกจากเว็บ วิธีเปิดเขียนไว้ใน `bridge/README.md` ของเก่าที่เก็บใน Netlify Blobs ของเว็บเดิมจะไม่ถูกอ่านโดยอัตโนมัติ
 
 ## 3. เปิดแอป
 

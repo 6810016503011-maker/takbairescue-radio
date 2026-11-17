@@ -1,3 +1,9 @@
+import {
+  attachBlobsContext,
+  isMissingBlobsEnvironment,
+  persistentStatePath,
+  readAmbientBlobsSignal,
+} from "@/lib/netlify-blobs";
 import { emptyRadioState, type RadioState } from "@/lib/radio-types";
 
 export type RadioRepository = {
@@ -42,6 +48,12 @@ export function getRadioRepository(): RadioRepository {
 }
 
 let processRepository: RadioRepository | null = null;
+let requestBlobsContext: unknown = null;
+let warnedEphemeral = false;
+
+export function setRequestBlobsContext(context: unknown): void {
+  requestBlobsContext = context;
+}
 
 function getProcessRepository(): RadioRepository {
   processRepository ??= createPersistentRepository();
@@ -71,44 +83,53 @@ const STATE_KEY = "state";
 const STORE_NAME = "rescue-radio";
 
 async function readPersistentState(): Promise<RadioState> {
-  const netlifyState = await readNetlifyState();
-  if (netlifyState) return netlifyState;
-  return readFileState();
+  const store = await openBlobStore();
+  if (!store) return readFileState();
+  const value = await store.get(STATE_KEY, { type: "json" });
+  return normalizeState(value);
 }
 
 async function writePersistentState(state: RadioState): Promise<void> {
-  if (await writeNetlifyState(state)) return;
+  const store = await openBlobStore();
+  if (store) {
+    await store.setJSON(STATE_KEY, state);
+    return;
+  }
   await writeFileState(state);
 }
 
-function onNetlify(): boolean {
-  return process.env["NETLIFY"] === "true" || process.env["NETLIFY_LOCAL"] === "true";
-}
-
-async function readNetlifyState(): Promise<RadioState | null> {
-  if (!onNetlify()) return null;
-  try {
-    const { getStore } = await import("@netlify/blobs");
-    const store = getStore(STORE_NAME);
-    const value = await store.get(STATE_KEY, { type: "json" });
-    return normalizeState(value);
-  } catch (error) {
-    console.error(error);
+async function openBlobStore(): Promise<{
+  get(key: string, options: { type: "json" }): Promise<unknown>;
+  setJSON(key: string, value: unknown): Promise<unknown>;
+} | null> {
+  await attachBlobsContext(requestBlobsContext);
+  if (!readAmbientBlobsSignal() && !credentialsPresent(requestBlobsContext)) {
     return null;
   }
-}
-
-async function writeNetlifyState(state: RadioState): Promise<boolean> {
-  if (!onNetlify()) return false;
   try {
     const { getStore } = await import("@netlify/blobs");
-    const store = getStore(STORE_NAME);
-    await store.setJSON(STATE_KEY, state);
-    return true;
+    return getStore(STORE_NAME);
   } catch (error) {
-    console.error(error);
-    return false;
+    if (isMissingBlobsEnvironment(error)) return null;
+    throw error;
   }
+}
+
+function credentialsPresent(input: unknown): boolean {
+  if (!input || typeof input !== "object") return false;
+  const record = input as Record<string, unknown>;
+  if (typeof record["blobs"] === "string") return true;
+  if (typeof record["token"] === "string" && (record["siteID"] || record["siteId"])) return true;
+  const site = record["site"];
+  const blobs = record["blobs"];
+  return Boolean(
+    site &&
+    typeof site === "object" &&
+    blobs &&
+    typeof blobs === "object" &&
+    "token" in blobs &&
+    typeof blobs.token === "string",
+  );
 }
 
 async function readFileState(): Promise<RadioState> {
@@ -130,7 +151,14 @@ async function writeFileState(state: RadioState): Promise<void> {
 }
 
 function stateFilePath(): string {
-  return process.env["RADIO_STATE_FILE"] ?? ".data/radio-state.json";
+  const path = persistentStatePath();
+  if (path.startsWith("/tmp/") && !warnedEphemeral) {
+    warnedEphemeral = true;
+    console.warn(
+      "Radio state is on local disk because Netlify Blobs is not configured. On Netlify this copy disappears when the function restarts.",
+    );
+  }
+  return path;
 }
 
 function normalizeState(value: unknown): RadioState {

@@ -24,7 +24,13 @@ import {
   writeEndToneSettings,
   type EndToneSettings,
 } from "@/lib/end-tone";
-import { zelloStatusText, type RadioChannel } from "@/lib/radio-labels";
+import {
+  emptyZelloStatus,
+  parseZelloStatus,
+  zelloStatusText,
+  type RadioChannel,
+  type ZelloBridgeStatus,
+} from "@/lib/radio-labels";
 import { radioConnectionLabel } from "@/lib/radio-console-state";
 import { notifyTalk } from "@/lib/talk-push";
 import { DEFAULT_VOX, parseVoxSettings, type VoxSettings } from "@/lib/vox";
@@ -87,11 +93,7 @@ export function RadioConsole() {
   const [room, setRoom] = useState<string | null>(null);
   const [channel, setChannel] = useState<RadioChannel>("main");
   const [iosNote, setIosNote] = useState<string | null>(null);
-  const [zello, setZello] = useState({
-    connected: false,
-    busy: false,
-    speaker: null as string | null,
-  });
+  const [zello, setZello] = useState<ZelloBridgeStatus>(emptyZelloStatus());
   const endToneRef = useRef(endTone);
   endToneRef.current = endTone;
   const heardRef = useRef(new Set<string>());
@@ -182,8 +184,8 @@ export function RadioConsole() {
   }, [restoreSession]);
 
   useEffect(() => {
-    if (!zelloUrl || !powered) {
-      setZello({ connected: false, busy: false, speaker: null });
+    if (!zelloUrl) {
+      setZello(emptyZelloStatus());
       return;
     }
     let cancelled = false;
@@ -192,16 +194,14 @@ export function RadioConsole() {
         headers: { accept: "application/json" },
       })
         .then((response) => (response.ok ? response.json() : null))
-        .then((body: { connected?: boolean; busy?: boolean; speaker?: string } | null) => {
+        .then((body: unknown) => {
           if (cancelled || !body) return;
-          setZello({
-            connected: body.connected === true,
-            busy: body.busy === true,
-            speaker: typeof body.speaker === "string" && body.speaker ? body.speaker : null,
-          });
+          setZello(parseZelloStatus(body));
         })
         .catch(() => {
-          if (!cancelled) setZello({ connected: false, busy: false, speaker: null });
+          if (!cancelled) {
+            setZello({ ...emptyZelloStatus(), livekit: "disconnected", zello: "disconnected" });
+          }
         });
     };
     load();
@@ -210,7 +210,7 @@ export function RadioConsole() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [powered, zelloUrl]);
+  }, [zelloUrl]);
 
   useEffect(() => {
     const onVisible = () => {
