@@ -20,7 +20,7 @@ export const VOICE_RMS = 150;
 /** Outbound pacing: max queued frames before dropping the oldest (latency bound). */
 const OUTBOUND_CAP = 25;
 /** Above this queue depth, quiet frames are skipped so latency recovers during pauses. */
-const OUTBOUND_TRIM = 8;
+const OUTBOUND_TRIM = 5;
 /** Consecutive empty ticks before sending encoded silence so Zello's stream stays real time. */
 const FILLER_AFTER_EMPTY_TICKS = 3;
 
@@ -363,15 +363,18 @@ export class CrossPatch {
     if (!this.zelloStreamOpen) return;
     const frameMs = this.ports.header.frameSizeMs;
     const now = this.now();
-    if (now - this.pacerNext > 10 * frameMs) {
-      console.warn(`Zello pacer late by ${Math.round(now - this.pacerNext)} ms, resyncing`);
-      this.pacerNext = now;
-    }
-    let sent = 0;
-    while (now >= this.pacerNext && sent < 5) {
-      this.sendNext();
-      this.pacerNext += frameMs;
-      sent += 1;
+    const late = now - this.pacerNext;
+    if (late > 10 * frameMs) {
+      // Event loop stalled: send the audio that is due (no filler) and resync, instead of dropping it.
+      const due = Math.min(this.outbound.length, Math.floor(late / frameMs) + 1);
+      console.warn(`Zello pacer late by ${Math.round(late)} ms, catching up ${due} frames`);
+      for (let index = 0; index < due; index += 1) this.sendNext();
+      this.pacerNext = now + frameMs;
+    } else {
+      while (now >= this.pacerNext) {
+        this.sendNext();
+        this.pacerNext += frameMs;
+      }
     }
     this.pacer = this.clock.setTimeout(() => this.tick(), Math.max(1, this.pacerNext - this.now()));
   }
