@@ -69,6 +69,12 @@ const sessions: {
 function ensurePatch(config: BridgeConfig): CrossPatch {
   if (sessions.patch) return sessions.patch;
   const codec = new OpusCodec(config.sampleRate);
+  // Warm the Opus encoder/decoder (wasm + JIT) at boot so the first transmission does not stall the event loop.
+  try {
+    for (let index = 0; index < 50; index += 1) codec.decode(codec.encode(new Int16Array((config.sampleRate * config.frameMs) / 1000)));
+  } catch (error) {
+    console.warn("Opus warm-up failed", error);
+  }
   const header = { sampleRate: config.sampleRate, framesPerPacket: 1, frameSizeMs: config.frameMs };
   const pipeline = new ZelloAudioPipeline({
     decode: (opus, incoming) => codec.decodePacket(opus, incoming),

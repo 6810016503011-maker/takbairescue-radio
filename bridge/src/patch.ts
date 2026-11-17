@@ -17,8 +17,8 @@ export const ZELLO_HANG_MS = 4000;
 export const MAX_TALK_MS = 90_000;
 /** RMS treated as "someone is there" (~-47 dBFS). Only used for the safety timer and re-taking the floor. */
 export const VOICE_RMS = 150;
-/** Outbound pacing: max queued frames before dropping the oldest (latency bound). */
-const OUTBOUND_CAP = 25;
+/** Outbound pacing: max queued frames (2 s) before dropping the oldest, so CPU stalls do not lose speech. */
+const OUTBOUND_CAP = 100;
 /** Above this queue depth, quiet frames are skipped so latency recovers during pauses. */
 const OUTBOUND_TRIM = 5;
 /** Consecutive empty ticks before sending encoded silence so Zello's stream stays real time. */
