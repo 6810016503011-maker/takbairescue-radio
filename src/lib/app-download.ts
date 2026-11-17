@@ -1,5 +1,5 @@
 // Native Android APK download, served from Workers KV in <=20 MiB chunks (KV values cap at 25 MiB,
-// static assets cap at 25 MiB and R2 is not enabled on the account). Uploaded out of band with
+// Worker assets cap at 25 MiB and R2 is not enabled on the account). Uploaded out of band with
 // `wrangler kv key put`; the web console never calls this.
 //
 //   app:manifest                      {"latest":"TAKBAIRESCUEPOC-1.0.1.apk","files":{name:{size,sha256,chunks}}}
