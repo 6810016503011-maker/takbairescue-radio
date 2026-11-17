@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +32,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen() // white + badge system splash (Android 12+ API, compat below) -> no blank flash
         super.onCreate(savedInstanceState)
+        // Edge-to-edge like the web console (dark navy page, light system bar icons).
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         RadioController.init(this)
         showIntro.value = shouldPlayIntro(savedInstanceState)
         if (showIntro.value) introPlayedThisProcess = true
