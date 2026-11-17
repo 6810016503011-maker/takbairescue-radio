@@ -319,7 +319,7 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
         SettingsLink(Icons.Default.BatteryChargingFull, "ตรวจความพร้อม", "สิทธิ์ แบตเตอรี่ และคู่มือ vivo/ยี่ห้ออื่น") { open(Screen.READINESS) }
         if (ui.admin) SettingsLink(Icons.Default.AdminPanelSettings, "ผู้ดูแล", "นำออก / สั่งปิด-เปิดวิทยุ") { open(Screen.ADMIN) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.TEST_HOOKS) {
             OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), label = { Text("เซิร์ฟเวอร์ (debug)") }, singleLine = true)
             TextButton({ prefs.serverUrl = server }) { Text("บันทึกเซิร์ฟเวอร์") }
         } else Text("เซิร์ฟเวอร์: ${prefs.serverUrl}", fontSize = 12.sp, color = Color.Gray)
