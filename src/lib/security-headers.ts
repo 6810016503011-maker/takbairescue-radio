@@ -22,14 +22,26 @@ export const SECURITY_HEADERS: Record<string, string> = {
   "Permissions-Policy": "microphone=(self), camera=(), geolocation=(), payment=()",
 };
 
-export function applySecurityHeaders(response: Response): Response {
+export function applySecurityHeaders(response: Response, request?: Request): Response {
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
     if (!headers.has(name)) headers.set(name, value);
+  }
+  if (request && isSetupPath(request) && !headers.has("X-Robots-Tag")) {
+    headers.set("X-Robots-Tag", "noindex, nofollow");
   }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
     headers,
   });
+}
+
+function isSetupPath(request: Request): boolean {
+  try {
+    const path = new URL(request.url).pathname;
+    return path === "/setup" || path.startsWith("/setup/");
+  } catch {
+    return false;
+  }
 }

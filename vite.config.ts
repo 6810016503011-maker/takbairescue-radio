@@ -5,6 +5,7 @@ import viteReact from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import tsConfigPaths from "vite-tsconfig-paths";
 import netlify from "@netlify/vite-plugin";
+import { cloudflare } from "@cloudflare/vite-plugin";
 
 // Server-only names. Vite does not copy unprefixed .env keys into process.env, and these
 // must not be defined onto import.meta.env or they would ship to the browser.
@@ -14,10 +15,13 @@ for (const [key, value] of Object.entries(radioEnv)) {
   if (process.env[key] === undefined) process.env[key] = value;
 }
 
+const cloudflareHost = process.env["RADIO_HOST"] === "cloudflare";
+
 export default defineConfig({
   plugins: [
+    ...(cloudflareHost ? [cloudflare({ viteEnvironment: { name: "ssr" } })] : []),
     tanstackStart({ server: { entry: "server" } }),
-    netlify({ build: { enabled: true } }),
+    ...(cloudflareHost ? [] : [netlify({ build: { enabled: true } })]),
     viteReact(),
     tailwindcss(),
     tsConfigPaths(),

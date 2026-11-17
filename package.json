@@ -13,7 +13,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "build:netlify": "vite build",
+    "build:cloudflare": "RADIO_HOST=cloudflare vite build",
+    "deploy:cloudflare": "RADIO_HOST=cloudflare wrangler deploy"
   },
   "overrides": {
     "rolldown": "1.2.1"
@@ -77,6 +80,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.69.1",
     "@eslint/js": "^9.32.0",
     "@lovable.dev/vite-tanstack-config": "2.26.5",
     "@playwright/test": "^1.65.0",
@@ -98,6 +102,7 @@
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
     "vite": "8.1.5",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.10",
+    "wrangler": "^4.162.0"
   }
 }

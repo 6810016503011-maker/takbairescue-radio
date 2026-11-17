@@ -4,6 +4,7 @@ import {
   persistentStatePath,
   readAmbientBlobsSignal,
 } from "@/lib/netlify-blobs";
+import { kvNamespaceFromContext } from "@/lib/radio-kv";
 import { emptyRadioState, type RadioState } from "@/lib/radio-types";
 
 export type RadioRepository = {
@@ -51,9 +52,12 @@ let processRepository: RadioRepository | null = null;
 let requestBlobsContext: unknown = null;
 let warnedEphemeral = false;
 
-export function setRequestBlobsContext(context: unknown): void {
+export function setRequestPlatformContext(context: unknown): void {
   requestBlobsContext = context;
 }
+
+/** @deprecated Use setRequestPlatformContext. Kept for the Netlify-era name. */
+export const setRequestBlobsContext = setRequestPlatformContext;
 
 function getProcessRepository(): RadioRepository {
   processRepository ??= createPersistentRepository();
@@ -83,6 +87,11 @@ const STATE_KEY = "state";
 const STORE_NAME = "rescue-radio";
 
 async function readPersistentState(): Promise<RadioState> {
+  const kv = kvNamespaceFromContext(requestBlobsContext);
+  if (kv) {
+    const value = await kv.get(STATE_KEY, "json");
+    return normalizeState(value);
+  }
   const store = await openBlobStore();
   if (!store) return readFileState();
   const value = await store.get(STATE_KEY, { type: "json" });
@@ -90,6 +99,11 @@ async function readPersistentState(): Promise<RadioState> {
 }
 
 async function writePersistentState(state: RadioState): Promise<void> {
+  const kv = kvNamespaceFromContext(requestBlobsContext);
+  if (kv) {
+    await kv.put(STATE_KEY, JSON.stringify(state));
+    return;
+  }
   const store = await openBlobStore();
   if (store) {
     await store.setJSON(STATE_KEY, state);

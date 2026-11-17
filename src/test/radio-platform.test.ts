@@ -6,7 +6,10 @@ import {
   persistentStatePath,
   readAmbientBlobsSignal,
 } from "@/lib/netlify-blobs";
+import { applyWorkerEnvBindings, kvNamespaceFromContext } from "@/lib/radio-kv";
 import { emptyZelloStatus, parseZelloStatus, zelloStatusText } from "@/lib/radio-labels";
+import { clientIp } from "@/lib/rate-limit";
+import { applySecurityHeaders } from "@/lib/security-headers";
 
 describe("netlify blobs detection", () => {
   it("sees the blobs context even when NETLIFY is unset", () => {
@@ -84,5 +87,65 @@ describe("zello bridge status", () => {
       ),
     ).toBe("กำลังส่งเข้า Zello · หน่วย 1");
     expect(parseZelloStatus({ connected: true, channel: "ตากใบ" }).channel).toBe("ตากใบ");
+  });
+});
+
+describe("cloudflare kv and worker env", () => {
+  it("reads the RADIO_STATE binding from the Worker env or a nested env object", () => {
+    const store = {
+      async get() {
+        return { sharedCodeEnabled: true };
+      },
+      async put() {
+        return undefined;
+      },
+    };
+    expect(kvNamespaceFromContext({ RADIO_STATE: store })).toBe(store);
+    expect(kvNamespaceFromContext({ env: { RADIO_STATE: store } })).toBe(store);
+    expect(kvNamespaceFromContext({ RADIO_STATE: "not-a-namespace" })).toBeNull();
+    expect(kvNamespaceFromContext(null)).toBeNull();
+  });
+
+  it("copies only radio bindings onto process.env so LiveKit signing can read them", () => {
+    const env: Record<string, string | undefined> = { LIVEKIT_URL: "old" };
+    applyWorkerEnvBindings(
+      {
+        LIVEKIT_URL: "wss://radio-wce0ada4.livekit.cloud",
+        RADIO_ACCESS_CODE: "team-code",
+        RADIO_STATE: { get() {}, put() {} },
+        OTHER: "ignore",
+      },
+      env,
+    );
+    expect(env["LIVEKIT_URL"]).toBe("wss://radio-wce0ada4.livekit.cloud");
+    expect(env["RADIO_ACCESS_CODE"]).toBe("team-code");
+    expect(env["OTHER"]).toBeUndefined();
+  });
+});
+
+describe("client ip and setup robots header", () => {
+  it("prefers the Cloudflare connecting IP, then Netlify, then forwarded-for", () => {
+    expect(clientIp(new Request("http://radio.test", { headers: { "cf-connecting-ip": "1.1.1.1" } }))).toBe(
+      "1.1.1.1",
+    );
+    expect(
+      clientIp(
+        new Request("http://radio.test", { headers: { "x-nf-client-connection-ip": "2.2.2.2" } }),
+      ),
+    ).toBe("2.2.2.2");
+    expect(
+      clientIp(new Request("http://radio.test", { headers: { "x-forwarded-for": "3.3.3.3, 4.4.4.4" } })),
+    ).toBe("3.3.3.3");
+  });
+
+  it("adds X-Robots-Tag on /setup without dropping existing security headers", () => {
+    const setup = applySecurityHeaders(
+      new Response("ok"),
+      new Request("https://radio.test/setup"),
+    );
+    expect(setup.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
+    expect(setup.headers.get("X-Frame-Options")).toBe("DENY");
+    const home = applySecurityHeaders(new Response("ok"), new Request("https://radio.test/"));
+    expect(home.headers.get("X-Robots-Tag")).toBeNull();
   });
 });

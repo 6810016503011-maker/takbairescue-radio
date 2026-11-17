@@ -54,6 +54,8 @@ bun run build
 
 บน Netlify ให้เชื่อม repo แล้วปล่อยให้ใช้คำสั่งใน `netlify.toml` สถานะเซิร์ฟเวอร์ (ค่า LiveKit ที่ไม่ได้ล็อกด้วย env, รหัสที่แฮช, รายชื่อที่ถูกระงับ, ประวัติการพูด, เซสชัน) เก็บใน Netlify Blobs ชื่อ `rescue-radio` ข้อมูล blob ของเว็บที่ออนไลน์อยู่เดิมใช้โครงคนละแบบ จึงต้องตั้งค่าใหม่ผ่าน env หรือหน้า `/setup`
 
+`bun run build` (และ `bun run build:netlify`) ยังใช้ปลั๊กอิน Netlify ตามเดิม ไซต์ทดสอบที่บัญชี Netlifyเต็มเครดิตย้ายไป Cloudflare Workers แล้ว สร้างด้วย `RADIO_HOST=cloudflare` (`bun run build:cloudflare` หรือ `bun run deploy:cloudflare`) ใช้ `@cloudflare/vite-plugin` ค่าคงที่อยู่ใน `wrangler.jsonc` ความลับใส่ด้วย `wrangler secret put` สถานะวิทยุเก็บใน Cloudflare KV ชื่อผูก `RADIO_STATE`
+
 ## Environment variables
 
 ชื่อค่าอยู่ใน `.env.example` ไฟล์ `.env` จริงห้ามส่งต่อและห้ามใส่ใน git ไม่มีตัวแปรเหล่านี้ที่มี prefix `VITE_`
@@ -71,13 +73,13 @@ bun run build
 | `BACKUP_WS_SECRET` | รหัสสำหรับเซ็นตั๋วเข้าช่องสำรองและการแจ้งเตือน |
 | `ZELLO_BRIDGE_URL` | ที่อยู่ HTTPS ของสะพานเสียงในโฟลเดอร์ `bridge/` แอปจะดึง `{url}/status` |
 
-ถ้าตั้ง `LIVEKIT_URL`, `LIVEKIT_API_KEY` และ `LIVEKIT_API_SECRET` ครบ หน้า `/setup` จะแก้ค่า LiveKit ไม่ได้ (`fromEnv: true`) รหัสทีม รหัสสิทธิ์พิเศษ และรหัสผู้ดูแลยังอ่านจาก env ตามตาราง ถ้า env ว่างจึงค่อยอ่านค่าที่แฮชไว้ใน Blobs
+ถ้าตั้ง `LIVEKIT_URL`, `LIVEKIT_API_KEY` และ `LIVEKIT_API_SECRET` ครบ หน้า `/setup` จะแก้ค่า LiveKit ไม่ได้ (`fromEnv: true`) รหัสทีม รหัสสิทธิ์พิเศษ และรหัสผู้ดูแลยังอ่านจาก env ตามตาราง ถ้า env ว่างจึงค่อยอ่านค่าที่แฮชไว้ใน Blobs หรือ KV
 
 ก่อนสลับโปรดักชันมาที่โค้ดนี้ ต้องตั้งอย่างน้อย `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `RADIO_ACCESS_CODE`, `RADIO_ADMIN_PIN` (ยาวอย่างน้อย 10 ตัว) และถ้าจะใช้ช่องสำรองหรือ Zello ให้ตั้ง `BACKUP_WS_URL`, `BACKUP_WS_SECRET`, `ZELLO_BRIDGE_URL` ด้วย รายละเอียดภาษาไทยอยู่ใน [SETUP-TH.md](./SETUP-TH.md)
 
 ## English
 
-This is the Tak Bai rescue push-to-talk console. `bun run build` (or `npm run build`) emits the Netlify site: static files in `dist/client` and one server function for `/*`. Do not deploy from this repo until the Netlify env vars above are set. LiveKit env vars lock `/setup`. Codes are hashed. Session tokens use an httpOnly cookie plus `sessionStorage`, not `localStorage`. `GET` on write-only APIs returns JSON 405.
+This is the Tak Bai rescue push-to-talk console. `bun run build` (or `npm run build`) emits the Netlify site: static files in `dist/client` and one server function for `/*`. `RADIO_HOST=cloudflare` (`bun run build:cloudflare` / `bun run deploy:cloudflare`) builds the same app as a Worker with static assets and Cloudflare KV. Do not deploy until the env vars above are set. LiveKit env vars lock `/setup`. Codes are hashed. Session tokens use an httpOnly cookie plus `sessionStorage`, not `localStorage`. `GET` on write-only APIs returns JSON 405.
 
 ## โครงสร้างโฟลเดอร์หลัก
 

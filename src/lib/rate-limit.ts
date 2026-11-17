@@ -26,6 +26,8 @@ export function resetRateLimitsForTests(): void {
 }
 
 export function clientIp(request: Request): string {
+  const cloudflare = request.headers.get("cf-connecting-ip")?.trim();
+  if (cloudflare) return cloudflare;
   const netlify = request.headers.get("x-nf-client-connection-ip")?.trim();
   if (netlify) return netlify;
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();

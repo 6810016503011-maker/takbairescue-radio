@@ -111,6 +111,8 @@ LIVEKIT_API_SECRET=secret
 
 ช่างเชื่อม repo นี้กับไซต์ Netlify แล้วให้ Netlify ใช้คำสั่งใน `netlify.toml` (`bun run build`, โฟลเดอร์ `dist/client`) ไม่ต้องกด deploy จากเครื่องตัวเองจนกว่าจะใส่ตัวแปรด้านบนครบ หลังเผยแพร่ เปิด `/` แล้วทดลองเข้าห้องด้วยรหัสทดสอบก่อนแจกให้ทีม
 
+ไซต์ทดสอบย้ายไป Cloudflare Workers ได้ด้วย `bun run deploy:cloudflare` (`RADIO_HOST=cloudflare`) ค่าที่ไม่ลับอยู่ใน `wrangler.jsonc` ความลับใส่ด้วย `wrangler secret put` สถานะเก็บใน KV ชื่อผูก `RADIO_STATE` คำสั่ง `bun run build` สำหรับ Netlify ยังใช้ได้ตามเดิม
+
 ## ให้ช่างตรวจโค้ด
 
 ```bash
