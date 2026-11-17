@@ -1,6 +1,8 @@
 package th.takbairescue.radio.ui
 
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,6 +20,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,21 +59,40 @@ import th.takbairescue.radio.core.RadioChannel
 import th.takbairescue.radio.core.channelCopy
 import th.takbairescue.radio.core.connectionLabel
 import th.takbairescue.radio.core.zelloStatusText
+import th.takbairescue.radio.radio.BackupStatus
 import th.takbairescue.radio.radio.RadioController
 import th.takbairescue.radio.radio.RadioUiState
 
-enum class Screen { RADIO, MEMBERS, SETTINGS, PTT, READINESS, ADMIN }
+enum class Screen { RADIO, CHANNELS, LOG, MEMBERS, SETTINGS, PTT, READINESS, ADMIN }
 
 private const val ORG = "มูลนิธิเซิ่งหมู่ธารน้ำใจ · เขตตากใบ"
 
+/** Bottom tab bar, same five items and order as the web console (console.tsx `navigation`). */
+private data class Tab(val screen: Screen, val label: String, val icon: ImageVector)
+
+private val TABS = listOf(
+    Tab(Screen.RADIO, "วิทยุ", Icons.Default.Sensors),
+    Tab(Screen.CHANNELS, "ช่องสื่อสาร", Icons.Default.CellTower),
+    Tab(Screen.LOG, "บันทึกการสื่อสาร", Icons.Default.ShowChart),
+    Tab(Screen.MEMBERS, "กำลังพล", Icons.Outlined.Group),
+    Tab(Screen.SETTINGS, "ตั้งค่าวิทยุ", Icons.Default.Tune),
+)
+
 @Composable
 fun RadioApp(activity: MainActivity) {
+    LaunchedEffect(Unit) { ThemeState.night = RadioController.prefs.nightMode }
+    LaunchedEffect(ThemeState.night) {
+        val bar = if (ThemeState.night) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        activity.enableEdgeToEdge(bar, bar)
+    }
     RadioTheme {
         val ui by RadioController.ui.collectAsStateWithLifecycle()
         var screen by rememberSaveable { mutableStateOf(if (RadioController.prefs.readinessSeen) Screen.RADIO else Screen.READINESS) }
         var confirmOff by activity.confirmOff
+        var showAlert by remember { mutableStateOf(false) }
         val showLogin = !ui.wantOn && screen == Screen.RADIO
-        BackHandler(enabled = screen in setOf(Screen.MEMBERS, Screen.SETTINGS, Screen.PTT, Screen.ADMIN)) {
+        BackHandler(enabled = screen in setOf(Screen.CHANNELS, Screen.LOG, Screen.MEMBERS, Screen.SETTINGS, Screen.PTT, Screen.ADMIN)) {
             screen = if (screen == Screen.PTT || screen == Screen.ADMIN) Screen.SETTINGS else Screen.RADIO
         }
         Surface(Modifier.fillMaxSize(), color = WebBackground, contentColor = WebForeground) {
@@ -76,11 +105,34 @@ fun RadioApp(activity: MainActivity) {
                     screen == Screen.PTT -> PttAdvancedScreen { screen = Screen.SETTINGS }
                     screen == Screen.ADMIN -> AdminScreen(ui) { screen = Screen.SETTINGS }
                     showLogin -> LoginScreen(ui, activity)
-                    screen == Screen.MEMBERS -> MembersScreen(ui) { screen = Screen.RADIO }
-                    screen == Screen.SETTINGS -> SettingsScreen(ui, activity, open = { screen = it }) { screen = Screen.RADIO }
-                    else -> RadioScreen(ui, open = { screen = it }, onPowerOff = { confirmOff = true })
+                    else -> Column(Modifier.fillMaxSize()) {
+                        ConsoleHeader(
+                            title = TABS.firstOrNull { it.screen == screen }?.label ?: "วิทยุ",
+                            ui = ui, current = screen, open = { screen = it }, onBell = { showAlert = true },
+                        )
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when (screen) {
+                                Screen.CHANNELS -> ChannelsScreen(ui) { screen = Screen.RADIO }
+                                Screen.LOG -> LogScreen()
+                                Screen.MEMBERS -> MembersScreen(ui)
+                                Screen.SETTINGS -> SettingsScreen(ui, activity, open = { screen = it })
+                                else -> RadioScreen(ui, onChannels = { screen = Screen.CHANNELS }, onPowerOff = { confirmOff = true })
+                            }
+                        }
+                        BottomTabs(screen) { screen = it }
+                    }
                 }
             }
+        }
+        if (showAlert) {
+            AlertDialog(
+                onDismissRequest = { showAlert = false },
+                containerColor = WebCard,
+                icon = { Icon(Icons.Outlined.Notifications, null, tint = WebGold) },
+                title = { Text("ช่องทางฉุกเฉินยังไม่พร้อม", fontWeight = FontWeight.Bold) },
+                text = { Text("ระบบรับแจ้งเหตุและส่งสัญญาณฉุกเฉินยังไม่ได้เชื่อมต่อ กรุณาใช้ช่องทางฉุกเฉินของหน่วยงานที่ใช้งานได้จริงในขณะนี้", color = WebMutedFg) },
+                confirmButton = { TextButton({ showAlert = false }) { Text("รับทราบ", color = WebForeground, fontWeight = FontWeight.SemiBold) } },
+            )
         }
         if (confirmOff && ui.wantOn) {
             AlertDialog(
@@ -92,6 +144,70 @@ fun RadioApp(activity: MainActivity) {
                 dismissButton = { TextButton({ confirmOff = false }) { Text("ยกเลิก", color = WebForeground) } },
             )
         } else if (confirmOff) confirmOff = false
+    }
+}
+
+/** Web console top bar: menu, badge, organisation + page title, day/night and notification buttons. */
+@Composable
+private fun ConsoleHeader(title: String, ui: RadioUiState, current: Screen, open: (Screen) -> Unit, onBell: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Column {
+        Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                IconButton({ menu = true }) { Icon(Icons.Default.Menu, "เปิดเมนู", tint = WebForeground) }
+                DropdownMenu(menu, { menu = false }, containerColor = WebCard, shape = RoundedCornerShape(18.dp)) {
+                    TABS.forEach { t ->
+                        DropdownMenuItem(
+                            text = { Text(t.label, color = if (t.screen == current) WebGold else WebForeground, fontWeight = if (t.screen == current) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { menu = false; open(t.screen) },
+                            leadingIcon = { Icon(t.icon, null, tint = if (t.screen == current) WebGold else WebMutedFg) },
+                        )
+                    }
+                    HorizontalDivider(color = WebBorder)
+                    MenuLink(Icons.Default.Keyboard, "PTT ขั้นสูง") { menu = false; open(Screen.PTT) }
+                    MenuLink(Icons.Default.BatteryChargingFull, "ตรวจความพร้อม") { menu = false; open(Screen.READINESS) }
+                    if (ui.admin) MenuLink(Icons.Default.AdminPanelSettings, "ผู้ดูแล") { menu = false; open(Screen.ADMIN) }
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            BadgeLogo(40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(ORG, fontSize = 12.sp, color = WebMutedFg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = WebForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton({ ThemeState.night = !ThemeState.night; RadioController.prefs.nightMode = ThemeState.night }) {
+                Icon(if (ThemeState.night) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                    if (ThemeState.night) "ใช้ธีมกลางวัน" else "ใช้ธีมกลางคืน", tint = WebForeground)
+            }
+            IconButton(onBell) { Icon(Icons.Outlined.Notifications, "การแจ้งเตือน", tint = WebForeground) }
+        }
+        HorizontalDivider(color = WebBorder)
+    }
+}
+
+@Composable
+private fun BottomTabs(current: Screen, open: (Screen) -> Unit) {
+    Column(Modifier.fillMaxWidth().background(WebNavBar)) {
+        HorizontalDivider(color = WebBorder)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
+            TABS.forEach { t ->
+                val active = t.screen == current
+                Column(
+                    Modifier.weight(1f).height(60.dp).clip(RoundedCornerShape(18.dp))
+                        .background(if (active) WebGold else Color.Transparent)
+                        .clickable { open(t.screen) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    val c = if (active) WebOnGold else WebMutedFg
+                    Icon(t.icon, null, Modifier.size(20.dp), tint = c)
+                    Spacer(Modifier.height(5.dp))
+                    Text(t.label, fontSize = 10.5.sp, lineHeight = 13.sp, color = c, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
     }
 }
 
@@ -171,15 +287,19 @@ fun NoticeCard(text: String) {
     }
 }
 
-// ------------------------------------------------------------------ radio (gold card, matches the web)
+// ------------------------------------------------------------------ radio (gold card, exactly the reference screenshot)
 
-private val OnGold = WebOnPrimary
+private val OnGold: Color get() = WebOnPrimary
 
+/**
+ * The radio tab holds ONLY what the reference shows: room title + chevron, connection/speaker row,
+ * "เปิดพูดอัตโนมัติ", the PTT button, RX/TX meters, the hint line and the "ปิดวิทยุ" button.
+ * Nothing is placed after "ปิดวิทยุ".
+ */
 @Composable
-fun RadioScreen(ui: RadioUiState, open: (Screen) -> Unit, onPowerOff: () -> Unit) {
+fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit) {
     val linked = ui.connection == ConnectionState.CONNECTED
     val ready = ui.pttEnabled
-    var menu by remember { mutableStateOf(false) }
     val copy = channelCopy(ui.channel)
     val speaker = when {
         ui.transmitting -> "กำลังส่ง · ${ui.callsign ?: "เครื่องนี้"}"
@@ -187,14 +307,11 @@ fun RadioScreen(ui: RadioUiState, open: (Screen) -> Unit, onPowerOff: () -> Unit
         linked -> "ไม่มีผู้พูด"
         else -> "ยังไม่มีข้อมูลผู้พูด"
     }
-    Box(
-        Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(28.dp)).background(WebPrimary),
-    ) {
-        CompositionLocalProvider(LocalContentColor provides OnGold) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                Column(Modifier.padding(horizontal = 24.dp).padding(top = 22.dp, bottom = 22.dp)) {
-                    // 1. room title + channel menu
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(WebPrimary)) {
+            CompositionLocalProvider(LocalContentColor provides OnGold) {
+                Column(Modifier.padding(start = 22.dp, end = 14.dp, top = 22.dp)) {
+                    // 1. room title + chevron (opens ช่องสื่อสาร)
                     Row(verticalAlignment = Alignment.Top) {
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -202,19 +319,18 @@ fun RadioScreen(ui: RadioUiState, open: (Screen) -> Unit, onPowerOff: () -> Unit
                                 Spacer(Modifier.width(8.dp))
                                 Text(copy.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = OnGold.copy(alpha = 0.7f))
                             }
-                            Text(copy.detail, Modifier.padding(top = 8.dp), fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 31.sp)
+                            Text(copy.detail, Modifier.padding(top = 8.dp), fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 30.sp)
                         }
-                        Box {
-                            IconButton({ menu = true }) { Icon(Icons.Default.KeyboardArrowDown, "เมนูช่องสื่อสาร") }
-                            RadioMenu(ui, menu, onDismiss = { menu = false }, open = { menu = false; open(it) })
-                        }
+                        IconButton(onChannels) { Icon(Icons.Default.ChevronRight, "ดูช่องสื่อสาร") }
                     }
+                }
+                Column(Modifier.padding(horizontal = 22.dp)) {
                     // 2. status row
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(18.dp))
                     HorizontalDivider(color = OnGold.copy(alpha = 0.15f))
-                    Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (ui.busyMessage != null) {
-                            Text(ui.busyMessage, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(ui.busyMessage, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         } else {
                             Box(Modifier.size(10.dp).clip(CircleShape).background(if (linked) WebGood else WebWarning))
                             Spacer(Modifier.width(8.dp))
@@ -226,110 +342,65 @@ fun RadioScreen(ui: RadioUiState, open: (Screen) -> Unit, onPowerOff: () -> Unit
                                     ui.connection == ConnectionState.OFFLINE -> "ยังไม่มีการเชื่อมต่อเสียง"
                                     else -> connectionLabel(ui.connection)
                                 },
-                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                             )
                             Spacer(Modifier.width(20.dp))
-                            Text(speaker, fontSize = 15.sp, color = OnGold.copy(alpha = 0.6f), maxLines = 1)
+                            Text(speaker, fontSize = 14.sp, color = OnGold.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     HorizontalDivider(color = OnGold.copy(alpha = 0.15f))
-                    // 3. PTT + waves (noise suppression) button
-                    Box(Modifier.fillMaxWidth().padding(top = 26.dp), contentAlignment = Alignment.Center) {
-                        PttButton(ui, ready)
-                        WavesButton(Modifier.align(Alignment.BottomStart).padding(start = 4.dp))
-                    }
-                    // 4. TX / RX meters
-                    Row(Modifier.fillMaxWidth().padding(top = 18.dp, start = 8.dp, end = 8.dp)) {
-                        MeterBar("TX", if (ui.transmitting) ui.tx else 0.0, Modifier.weight(1f))
-                        Spacer(Modifier.width(16.dp))
-                        MeterBar("RX", ui.rx, Modifier.weight(1f))
-                    }
-                    // 5. hint
-                    Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Lock, null, Modifier.size(16.dp), tint = OnGold.copy(alpha = 0.8f))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (ready) "กดค้างไว้ขณะพูด แล้วปล่อยเมื่อพูดจบ" else "ปุ่มส่งเสียงจะพร้อมเมื่อเชื่อมต่อระบบวิทยุ",
-                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = OnGold.copy(alpha = 0.8f), textAlign = TextAlign.Center,
-                        )
-                    }
-                    ui.talkSecondsLeft?.let { if (it <= 15) CardNote("ตัดอัตโนมัติใน $it วินาที") }
-                    ui.statusMessage?.let { CardNote(it) }
-                    ui.notice?.let { n -> CardNote(n) { RadioController.clearNotice() } }
-                }
-                // 6. device status section
-                HorizontalDivider(color = OnGold.copy(alpha = 0.15f))
-                Column(Modifier.fillMaxWidth().background(OnGold.copy(alpha = 0.06f)).padding(horizontal = 24.dp, vertical = 22.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("สถานะเครื่อง", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = OnGold.copy(alpha = 0.7f))
-                            Text(if (ui.powered) "เปิดใช้งานอยู่" else "ไม่ได้เปิดใช้งาน", Modifier.padding(top = 2.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    // 3. VOX toggle, PTT, meters, hint
+                    Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(
+                            Modifier.height(40.dp).clip(RoundedCornerShape(50))
+                                .background(if (ui.vox) OnGold.copy(alpha = 0.12f) else Color.Transparent)
+                                .clickable { RadioController.setVox(!ui.vox) }.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Outlined.Mic, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (ui.vox) "ปิดพูดอัตโนมัติ" else "เปิดพูดอัตโนมัติ", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Box(
-                            Modifier.size(50.dp).clip(CircleShape).background(OnGold.copy(alpha = 0.10f)).clickable { menu = true },
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Default.Sensors, "ช่องสื่อสาร", Modifier.size(22.dp)) }
+                        Spacer(Modifier.height(12.dp))
+                        PttButton(ui, ready)
+                        Spacer(Modifier.height(14.dp))
+                        Column(Modifier.widthIn(max = 288.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MeterBar("RX", ui.rx)
+                            MeterBar("TX", if (ui.transmitting) ui.tx else 0.0)
+                        }
+                        Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Lock, null, Modifier.size(16.dp), tint = OnGold.copy(alpha = 0.8f))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                when {
+                                    ui.talkSecondsLeft != null && ui.talkSecondsLeft <= 15 -> "ตัดอัตโนมัติใน ${ui.talkSecondsLeft} วินาที"
+                                    ready -> "กดค้างไว้ขณะพูด แล้วปล่อยเมื่อพูดจบ"
+                                    else -> "ปุ่มส่งเสียงจะพร้อมเมื่อเชื่อมต่อระบบวิทยุ"
+                                },
+                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = OnGold.copy(alpha = 0.8f), textAlign = TextAlign.Center,
+                            )
+                        }
+                        // Same as the web: a one-line status message under the hint, only while there is one.
+                        (ui.statusMessage ?: ui.notice)?.let {
+                            Text(it, Modifier.padding(top = 8.dp).clickable { RadioController.clearNotice() }, fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold, color = Color(0xFF8A1F18), textAlign = TextAlign.Center)
+                        }
                     }
-                    Spacer(Modifier.height(18.dp))
-                    MiniStatus(Icons.Default.SignalCellularAlt, "สัญญาณวิทยุ", if (linked) "เชื่อมต่อแล้ว" else connectionLabel(ui.connection))
-                    MiniStatus(Icons.Default.Mic, "ไมโครโฟน", if (ui.transmitting) "กำลังส่ง" else "ปิดอยู่")
-                    MiniStatus(Icons.Default.Group, "สมาชิกในช่อง", if (linked) "${ui.members.size} คน" else "ยังไม่มีข้อมูล") { open(Screen.MEMBERS) }
-                    // 7. power button (logout lives in Settings)
-                    Spacer(Modifier.height(14.dp))
+                }
+                // 4. power button: the last thing on the screen
+                Spacer(Modifier.height(18.dp))
+                Box(Modifier.fillMaxWidth().background(OnGold.copy(alpha = 0.06f)).padding(horizontal = 10.dp, vertical = 10.dp)) {
                     Button(
                         { if (ui.remoteOff || !ui.wantOn) RadioController.powerOn(fromUser = true) else onPowerOff() },
-                        Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = WebSecondary, contentColor = WebForeground),
+                        Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = WebSecondary, contentColor = WebOnSecondary),
                     ) {
-                        Icon(Icons.Default.Lock, null, Modifier.size(18.dp)); Spacer(Modifier.width(10.dp))
+                        Icon(Icons.Outlined.Lock, null, Modifier.size(19.dp)); Spacer(Modifier.width(10.dp))
                         Text(if (ui.remoteOff) "เปิดวิทยุ" else "ปิดวิทยุ", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun CardNote(text: String, onClose: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(12.dp)).background(OnGold.copy(alpha = 0.08f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF8A1F18))
-        if (onClose != null) Icon(Icons.Default.Close, "ปิด", Modifier.size(18.dp).clickable(onClick = onClose))
-    }
-}
-
-@Composable
-private fun RadioMenu(ui: RadioUiState, expanded: Boolean, onDismiss: () -> Unit, open: (Screen) -> Unit) {
-    DropdownMenu(expanded, onDismiss, containerColor = WebCard, shape = RoundedCornerShape(18.dp)) {
-        Text("ช่องสื่อสาร", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 12.sp, color = WebMutedFg)
-        listOf(
-            Triple(RadioChannel.MAIN, "ช่องหลัก", true),
-            Triple(RadioChannel.BACKUP, "ช่องสื่อสารสำรอง", ui.backupEnabled),
-            Triple(RadioChannel.ZELLO, "Zello", ui.zelloEnabled),
-        ).forEach { (c, label, enabled) ->
-            DropdownMenuItem(
-                text = {
-                    Column {
-                        Text(label, fontWeight = FontWeight.SemiBold, color = if (enabled) WebForeground else WebMutedFg)
-                        if (c == RadioChannel.ZELLO) Text(zelloStatusText(ui.zello, ui.zelloEnabled), fontSize = 12.sp, color = WebMutedFg)
-                        if (c == RadioChannel.BACKUP && !enabled) Text("ยังไม่ได้ตั้งค่าช่องสำรอง", fontSize = 12.sp, color = WebMutedFg)
-                    }
-                },
-                onClick = { RadioController.selectChannel(c); onDismiss() },
-                enabled = enabled,
-                trailingIcon = { if (ui.channel == c) Icon(Icons.Default.Check, null, tint = WebGold) },
-            )
-        }
-        HorizontalDivider(color = WebBorder)
-        MenuLink(Icons.Default.Groups, "กำลังพล (${ui.members.size})") { open(Screen.MEMBERS) }
-        MenuLink(Icons.Default.Tune, "ตั้งค่าวิทยุ") { open(Screen.SETTINGS) }
-        MenuLink(Icons.Default.Keyboard, "PTT ขั้นสูง") { open(Screen.PTT) }
-        MenuLink(Icons.Default.BatteryChargingFull, "ตรวจความพร้อม") { open(Screen.READINESS) }
-        if (ui.admin) MenuLink(Icons.Default.AdminPanelSettings, "ผู้ดูแล") { open(Screen.ADMIN) }
     }
 }
 
@@ -344,8 +415,8 @@ private fun PttButton(ui: RadioUiState, ready: Boolean) {
     val fill = if (ready) WebRed else OnGold.copy(alpha = 0.10f)
     val content = if (ready) WebOnRed else OnGold.copy(alpha = 0.65f)
     Box(
-        Modifier.size(228.dp)
-            .then(if (ready) Modifier.shadow(28.dp, CircleShape, ambientColor = WebRed, spotColor = WebRed) else Modifier)
+        Modifier.size(176.dp)
+            .then(if (ready) Modifier.shadow(22.dp, CircleShape, ambientColor = WebRed, spotColor = WebRed) else Modifier)
             .clip(CircleShape).background(fill)
             .border(6.dp, if (ui.transmitting) WebOnRed.copy(alpha = 0.7f) else OnGold.copy(alpha = 0.2f), CircleShape)
             .pointerInput(Unit) {
@@ -357,8 +428,8 @@ private fun PttButton(ui: RadioUiState, ready: Boolean) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(if (ready) Icons.Default.Mic else Icons.Default.Lock, null, Modifier.size(if (ready) 26.dp else 30.dp), tint = content)
-            Spacer(Modifier.height(6.dp))
+            Icon(if (ready) Icons.Outlined.Mic else Icons.Outlined.Lock, null, Modifier.size(if (ready) 22.dp else 26.dp), tint = content)
+            Spacer(Modifier.height(8.dp))
             Text(
                 when { ui.transmitting -> "กำลังพูด"; ready -> "กดค้างเพื่อพูด"; busy -> "ช่องไม่ว่าง"; else -> "ยังไม่พร้อม" },
                 color = content, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp,
@@ -367,48 +438,106 @@ private fun PttButton(ui: RadioUiState, ready: Boolean) {
     }
 }
 
-/** Small round waves button (noise suppression on/off for the mic). */
+/** Web `Meter`: label on the left (RX above TX), 10 segments. */
 @Composable
-private fun WavesButton(modifier: Modifier) {
-    var on by remember { mutableStateOf(RadioController.prefs.noiseSuppression) }
-    Box(
-        modifier.size(46.dp).clip(CircleShape).background(OnGold.copy(alpha = if (on) 0.62f else 0.14f))
-            .clickable { on = !on; RadioController.setNoiseSuppression(on) },
-        contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Default.Waves, if (on) "ลดเสียงรบกวน: เปิด" else "ลดเสียงรบกวน: ปิด", Modifier.size(22.dp), tint = if (on) WebPrimary.copy(alpha = 0.9f) else OnGold) }
-}
-
-@Composable
-private fun MeterBar(label: String, level: Double, modifier: Modifier) {
+private fun MeterBar(label: String, level: Double) {
     val lit = LevelMeter.litSegments(level)
-    Column(modifier) {
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OnGold.copy(alpha = 0.8f))
-        Spacer(Modifier.height(5.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(30.dp), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OnGold.copy(alpha = 0.8f))
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             for (i in 0 until LevelMeter.SEGMENTS) {
                 val c = when (LevelMeter.segmentColor(i)) {
                     LevelMeter.Color.GREEN -> MeterGreen; LevelMeter.Color.YELLOW -> MeterYellow
                     LevelMeter.Color.ORANGE -> MeterOrange; LevelMeter.Color.RED -> MeterRed
                 }
-                Box(Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(2.dp)).background(if (i < lit) c else c.copy(alpha = 0.25f)))
+                Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(2.dp)).background(if (i < lit) c else c.copy(alpha = 0.25f)))
             }
         }
     }
 }
 
+// ------------------------------------------------------------------ ช่องสื่อสาร (web ChannelsPanel)
+
 @Composable
-private fun MiniStatus(icon: ImageVector, title: String, detail: String, onClick: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(18.dp))
-            .background(OnGold.copy(alpha = 0.06f)).border(1.dp, OnGold.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 15.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, Modifier.size(17.dp), tint = Color(0xFFE3C35F))
-        Spacer(Modifier.width(12.dp))
-        Text(title, Modifier.weight(1f), fontSize = 15.sp, color = OnGold.copy(alpha = 0.75f))
-        Text(detail, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+fun ChannelsScreen(ui: RadioUiState, done: () -> Unit) {
+    val linked = ui.connection == ConnectionState.CONNECTED
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        PageHeading("ช่องสื่อสาร", "เลือกห้อง แล้วกลับไปพูดที่หน้าวิทยุ")
+        listOf(
+            Triple(RadioChannel.MAIN, true, if (linked) "เชื่อมต่อแล้ว" else "ยังไม่ได้เชื่อมต่อ"),
+            Triple(RadioChannel.BACKUP, ui.backupEnabled, when {
+                !ui.backupEnabled -> "ยังไม่ได้ตั้งค่า"
+                ui.backupStatus == BackupStatus.IDLE -> "ยังไม่ได้เชื่อมต่อ"
+                ui.backupStatus == BackupStatus.CONNECTED || ui.backupStatus == BackupStatus.RECEIVING || ui.backupStatus == BackupStatus.TRANSMITTING -> "เชื่อมต่อแล้ว"
+                ui.backupStatus == BackupStatus.CONNECTING -> "กำลังเชื่อมต่อ"
+                else -> "ขาดการเชื่อมต่อ"
+            }),
+            Triple(RadioChannel.ZELLO, ui.zelloEnabled, zelloStatusText(ui.zello, ui.zelloEnabled)),
+        ).forEach { (c, enabled, status) ->
+            val active = ui.channel == c
+            val copy = channelCopy(c)
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(24.dp))
+                    .background(if (active) WebGold.copy(alpha = 0.10f) else WebCard)
+                    .border(1.dp, if (active) WebGold else WebBorder, RoundedCornerShape(24.dp))
+                    .clickable(enabled = enabled) { RadioController.selectChannel(c); done() }
+                    .padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(WebGold.copy(alpha = if (enabled) 1f else 0.4f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.CellTower, null, tint = WebOnGold)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(copy.title, Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = WebMutedFg)
+                        if (active) Text("กำลังใช้", Modifier.clip(RoundedCornerShape(8.dp)).background(WebGold).padding(horizontal = 8.dp, vertical = 2.dp),
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = WebOnGold)
+                    }
+                    Text(copy.detail, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (enabled) WebForeground else WebMutedFg)
+                    Text(status, fontSize = 13.sp, color = WebMutedFg)
+                }
+            }
+        }
+        WebPanel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.WarningAmber, null, tint = WebRed); Spacer(Modifier.width(10.dp))
+                Text("ช่องฉุกเฉิน", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            }
+            Text("ยังไม่มีการตั้งค่าช่องฉุกเฉินในข้อมูลที่ได้รับ จึงไม่แสดงช่องที่อาจทำให้เข้าใจผิดว่าใช้งานได้",
+                Modifier.padding(top = 8.dp), fontSize = 14.sp, color = WebMutedFg)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ บันทึกการสื่อสาร (web ActivityPanel)
+
+@Composable
+fun LogScreen() {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        PageHeading("บันทึกการสื่อสาร", "ติดตามเวลา ผู้ส่ง ช่องสื่อสาร และสถานะเหตุการณ์")
+        WebPanel {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text("รายการล่าสุด", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("ข้อมูลกิจกรรมจะปรากฏเมื่อบริการวิทยุพร้อมใช้งาน", fontSize = 13.sp, color = WebMutedFg)
+                }
+                Icon(Icons.Default.Tune, null, tint = WebMutedFg)
+            }
+            Spacer(Modifier.height(16.dp))
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(WebMuted.copy(alpha = 0.35f))
+                    .border(1.dp, WebBorder, RoundedCornerShape(20.dp)).padding(vertical = 36.dp, horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.size(56.dp).clip(CircleShape).background(WebMuted), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.ShowChart, null, tint = WebGold)
+                }
+                Spacer(Modifier.height(14.dp))
+                Text("ยังไม่มีบันทึก", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("ชุดระบบที่ได้รับไม่มีบริการบันทึกประวัติการสื่อสาร", fontSize = 13.sp, color = WebMutedFg, textAlign = TextAlign.Center)
+            }
+        }
     }
 }
 
@@ -501,9 +630,8 @@ fun LoginScreen(ui: RadioUiState, activity: MainActivity) {
 // ------------------------------------------------------------------ members
 
 @Composable
-fun MembersScreen(ui: RadioUiState, back: () -> Unit) {
+fun MembersScreen(ui: RadioUiState) {
     Column(Modifier.fillMaxSize()) {
-        WebHeader("กำลังพล", back)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             PageHeading("สมาชิกในช่อง", "คนที่อยู่ในช่องตอนนี้")
             WebPanel {
@@ -535,16 +663,16 @@ fun MembersScreen(ui: RadioUiState, back: () -> Unit) {
 // ------------------------------------------------------------------ settings (logout lives here)
 
 @Composable
-fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> Unit, back: () -> Unit) {
+fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> Unit) {
     val prefs = RadioController.prefs
     var volume by remember { mutableFloatStateOf(prefs.volume.toFloat()) }
     var noise by remember { mutableStateOf(prefs.noiseSuppression) }
     var endTone by remember { mutableStateOf(prefs.endTone) }
+    var voxSens by remember { mutableStateOf(prefs.voxSensitivity) }
     var maxTalk by remember { mutableFloatStateOf(prefs.maxTalkSeconds.toFloat()) }
     var server by remember { mutableStateOf(prefs.serverUrl) }
     val sliderColors = SliderDefaults.colors(thumbColor = WebGold, activeTrackColor = WebGold, inactiveTrackColor = WebMuted)
     Column(Modifier.fillMaxSize()) {
-        WebHeader("ตั้งค่าวิทยุ", back)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             PageHeading("ตั้งค่าวิทยุ", "เสียง การเชื่อมต่อ และข้อมูลอุปกรณ์")
             WebPanel {
@@ -560,6 +688,19 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = WebBorder)
                 SwitchRow("ลดเสียงรบกวนไมโครโฟน", noise, "มีผลเมื่อเชื่อมต่อใหม่") { noise = it; RadioController.setNoiseSuppression(it) }
                 SwitchRow("เสียงจบการพูด", endTone) { endTone = it; prefs.endTone = it }
+                SwitchRow("พูดอัตโนมัติ (VOX)", ui.vox, "ส่งเสียงเองเมื่อไมค์ได้ยินเสียงพูด ใช้ได้ขณะเปิดแอปอยู่บนจอ") { RadioController.setVox(it) }
+                if (ui.vox) {
+                    Text("ความไวไมค์", Modifier.padding(top = 4.dp), fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("high" to "สูง", "medium" to "กลาง", "low" to "ต่ำ", "extreme" to "ต่ำมาก").forEach { (k, label) ->
+                            val sel = voxSens == k
+                            Text(label, Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (sel) WebGold else WebMuted)
+                                .clickable { voxSens = k; prefs.voxSensitivity = k }.padding(vertical = 8.dp),
+                                textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, color = if (sel) WebOnGold else WebForeground)
+                        }
+                    }
+                }
+                SwitchRow("ธีมกลางคืน", ThemeState.night) { ThemeState.night = it; prefs.nightMode = it }
                 Text("ตัดการส่งอัตโนมัติเมื่อพูดเกิน ${maxTalk.toInt()} วินาที", Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold)
                 Slider(maxTalk, { maxTalk = it }, valueRange = 30f..300f, steps = 26,
                     onValueChangeFinished = { RadioController.setMaxTalk(maxTalk.toInt()) }, colors = sliderColors)

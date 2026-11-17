@@ -67,6 +67,7 @@ data class RadioUiState(
     val remoteOff: Boolean = false,
     val notice: String? = null,
     val talkSecondsLeft: Int? = null,
+    val vox: Boolean = false,
 )
 
 /**
@@ -101,7 +102,7 @@ object RadioController : LiveKitEngine.Listener {
     private var controlPollJob: Job? = null
     private var tickJob: Job? = null
     @Volatile var uiVisible = false
-        set(v) { field = v; syncZelloPolling() }
+        set(v) { field = v; syncZelloPolling(); syncVox() }
     private val heard = LinkedHashSet<String>()
     private var tones: ToneGenerator? = null
     private var endTone: EndTonePlayer? = null
@@ -122,9 +123,10 @@ object RadioController : LiveKitEngine.Listener {
         endTone = EndTonePlayer(app)
         _ui.update {
             it.copy(channel = runCatching { RadioChannel.valueOf(prefs.channel) }.getOrDefault(RadioChannel.MAIN),
-                wantOn = prefs.wantOn, remoteOff = prefs.remoteOff)
+                wantOn = prefs.wantOn, remoteOff = prefs.remoteOff, vox = prefs.vox)
         }
         scope.launch { engine.state.collect { e -> mergeEngine(e) } }
+        syncVox()
     }
 
     // ---------------------------------------------------------------- login / power
@@ -319,7 +321,7 @@ object RadioController : LiveKitEngine.Listener {
                 if (!micGranted()) _ui.update { it.copy(statusMessage = MIC_DENIED) }
                 return
             }
-            if (!reason.startsWith("press:screen")) beep(ToneGenerator.TONE_PROP_BEEP)
+            if (!reason.startsWith("press:screen") && !reason.startsWith("press:vox")) beep(ToneGenerator.TONE_PROP_BEEP)
             val c = current
             val backupUrl = setupBackupUrl
             if (c != null && backupUrl != null) scope.launch {
@@ -330,7 +332,7 @@ object RadioController : LiveKitEngine.Listener {
         } else if (reason == "timeout") {
             beep(ToneGenerator.TONE_PROP_NACK)
             _ui.update { it.copy(statusMessage = "ตัดการส่งอัตโนมัติ (พูดเกิน ${prefs.maxTalkSeconds} วินาที)") }
-        } else if (reason.startsWith("release:") && !reason.startsWith("release:screen")) {
+        } else if (reason.startsWith("release:") && !reason.startsWith("release:screen") && !reason.startsWith("release:vox")) {
             beep(ToneGenerator.TONE_PROP_ACK)
         }
         if (st.channel == RadioChannel.BACKUP && backup != null) backup?.setHeld(held) else engine.setPtt(held)
@@ -537,6 +539,86 @@ object RadioController : LiveKitEngine.Listener {
     }
 
     // ---------------------------------------------------------------- settings
+
+    // ---------------------------------------------------------------- VOX ("เปิดพูดอัตโนมัติ")
+
+    private val voxMonitor = VoxMonitor()
+    private var voxJob: Job? = null
+    private var voxMoment = th.takbairescue.radio.core.Vox.Moment()
+    private var voxHolding = false
+    private var voxRetryAt = 0L
+
+    fun setVox(on: Boolean) {
+        prefs.vox = on
+        _ui.update { it.copy(vox = on, statusMessage = null) }
+        syncVox()
+    }
+
+    /** VOX runs only while the app is on screen, the radio is connected and we are on a LiveKit channel (web: tab visible). */
+    private fun voxWanted(): Boolean {
+        val st = _ui.value
+        return st.vox && uiVisible && engine.isConnected && st.connection == ConnectionState.CONNECTED &&
+            st.channel != RadioChannel.BACKUP && micGranted()
+    }
+
+    private fun syncVox() {
+        if (!::prefs.isInitialized) return
+        if (!prefs.vox) { stopVox(); return }
+        if (voxJob?.isActive == true) return
+        voxJob = scope.launch {
+            while (isActive) {
+                delay(50)
+                voxTick()
+            }
+        }
+    }
+
+    private fun stopVox() {
+        voxJob?.cancel(); voxJob = null
+        voxMonitor.stop()
+        voxMoment = th.takbairescue.radio.core.Vox.Moment()
+        if (voxHolding) { voxHolding = false; pttUp("vox") }
+    }
+
+    private fun voxTick() {
+        val st = _ui.value
+        if (!voxWanted()) {
+            voxMonitor.stop()
+            voxMoment = th.takbairescue.radio.core.Vox.Moment()
+            if (voxHolding) { voxHolding = false; pttUp("vox") }
+            return
+        }
+        // Denied / timed out / released elsewhere: start over.
+        if (voxHolding && !ptt.held) { voxHolding = false; voxMoment = th.takbairescue.radio.core.Vox.Moment() }
+        // Someone pressed a real PTT: VOX stays out of the way.
+        if (!voxHolding && ptt.held) { voxMonitor.stop(); voxMoment = th.takbairescue.radio.core.Vox.Moment(); return }
+        val level = if (voxHolding) engine.rawTxRms() else {
+            if (!voxMonitor.isRunning) {
+                val now = System.currentTimeMillis()
+                if (now < voxRetryAt) return
+                if (!voxMonitor.start()) {
+                    voxRetryAt = now + 3000
+                    _ui.update { it.copy(statusMessage = "เปิดไมโครโฟนสำหรับพูดอัตโนมัติไม่ได้") }
+                    return
+                }
+            }
+            if (st.busyMessage != null) 0.0 else voxMonitor.level
+        }
+        val next = th.takbairescue.radio.core.Vox.step(
+            voxMoment, System.currentTimeMillis(), level,
+            th.takbairescue.radio.core.Vox.threshold(prefs.voxSensitivity),
+            canTransmit = voxHolding || st.pttEnabled,
+        )
+        voxMoment = next
+        if (next.transmitting && !voxHolding) {
+            voxMonitor.stop() // hand the mic to WebRTC
+            voxHolding = true
+            pttDown("vox")
+        } else if (!next.transmitting && voxHolding) {
+            voxHolding = false
+            pttUp("vox")
+        }
+    }
 
     fun setNoiseSuppression(on: Boolean) { prefs.noiseSuppression = on; engine.noiseSuppression = on }
     fun setVolume(v: Int) { prefs.volume = v; engine.setVolume(v) }

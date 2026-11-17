@@ -110,6 +110,12 @@ class LiveKitEngine(
 
     val isConnected: Boolean get() = room != null
 
+    /** Raw mic RMS (0..1) of what we are sending right now (0 when not transmitting). */
+    fun rawTxRms(): Double {
+        val (rms, at) = txRms
+        return if (_state.value.transmitting && System.currentTimeMillis() - at < 300) rms else 0.0
+    }
+
     suspend fun connect(result: TokenResult): Boolean {
         disconnect()
         identity = result.identity; role = result.role; token = result.token

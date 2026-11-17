@@ -31,6 +31,20 @@ class Prefs(context: Context) {
         get() = p.getBoolean("noise", true)
         set(v) = p.edit().putBoolean("noise", v).apply()
 
+    /** "เปิดพูดอัตโนมัติ" (VOX), off by default like the web. */
+    var vox: Boolean
+        get() = p.getBoolean("vox", false)
+        set(v) = p.edit().putBoolean("vox", v).apply()
+
+    var voxSensitivity: String
+        get() = p.getString("voxSensitivity", "medium") ?: "medium"
+        set(v) = p.edit().putString("voxSensitivity", v).apply()
+
+    /** Night (dark navy + gold card) or day theme, the header sun/moon button. */
+    var nightMode: Boolean
+        get() = p.getBoolean("night", true)
+        set(v) = p.edit().putBoolean("night", v).apply()
+
     var endTone: Boolean
         get() = p.getBoolean("endTone", true)
         set(v) = p.edit().putBoolean("endTone", v).apply()
