@@ -44,6 +44,7 @@ export class LiveKitSession {
   private endSession: ((error?: Error) => void) | null = null;
   private pendingFrames: Int16Array[] = [];
   private capturing: Promise<void> = Promise.resolve();
+  private playEpoch = 0;
 
   constructor(
     private readonly config: BridgeConfig,
@@ -77,7 +78,9 @@ export class LiveKitSession {
   }
 
   async publishStart(): Promise<void> {
-    this.publishing = this.publishing.then(() => this.openTrack());
+    this.playEpoch += 1;
+    const epoch = this.playEpoch;
+    this.publishing = this.publishing.then(() => this.ensurePublishedUnmuted(epoch));
     await this.publishing;
   }
 
@@ -89,7 +92,8 @@ export class LiveKitSession {
   }
 
   async publishStop(): Promise<void> {
-    this.publishing = this.publishing.then(() => this.releasePublishedTrack());
+    const epoch = this.playEpoch;
+    this.publishing = this.publishing.then(() => this.releasePublishedTrack(epoch));
     await this.publishing;
   }
 
@@ -98,14 +102,22 @@ export class LiveKitSession {
     void this.room?.disconnect();
   }
 
-  private async releasePublishedTrack(): Promise<void> {
+  private async releasePublishedTrack(epoch: number): Promise<void> {
+    if (epoch !== this.playEpoch) {
+      console.info("LiveKit stop skipped, a new Zello stream already took the floor");
+      return;
+    }
     const hadPublication = Boolean(this.publicationSid || this.track);
     await this.waitForSourcePlayout();
+    if (epoch !== this.playEpoch) return;
     await this.sendEndTone();
+    if (epoch !== this.playEpoch) return;
     const muted = await this.mutePublished();
+    if (epoch !== this.playEpoch) return;
+    if (!this.config.recycleAfterZello) return;
     if (muted) await delay(FLOOR_RELEASE_SETTLE_MS);
     await this.unpublish();
-    if (!shouldRecycleParticipant({ hadPublication, closing: this.closing })) return;
+    if (!shouldRecycleParticipant({ hadPublication, closing: this.closing, enabled: true })) return;
     await delay(FLOOR_RELEASE_SETTLE_MS);
     await this.recycleParticipant();
   }
@@ -116,6 +128,9 @@ export class LiveKitSession {
     this.room = room;
     this.bind(room);
     await room.connect(this.config.livekitUrl, token, { autoSubscribe: true, dynacast: false });
+    await this.openTrack();
+    await this.mutePublished();
+    console.info("LiveKit microphone published and muted, ready for Zello playback");
   }
 
   private bind(room: Room): void {
@@ -204,6 +219,20 @@ export class LiveKitSession {
     }
   }
 
+  private async ensurePublishedUnmuted(epoch: number): Promise<void> {
+    if (epoch !== this.playEpoch) return;
+    if (!this.track || !this.source) await this.openTrack();
+    if (epoch !== this.playEpoch) return;
+    const track = this.track;
+    if (!track) return;
+    try {
+      const unmuted = muteLocalAudioTrack(track, false);
+      if (unmuted) console.info("LiveKit unmuted local microphone for Zello playback");
+    } catch (error) {
+      console.warn("LiveKit local track unmute failed", error);
+    }
+  }
+
   private async openTrack(): Promise<void> {
     if (this.track || !this.room) return;
     const source = new AudioSource(PUBLISH_RATE, 1, 1000);
@@ -241,7 +270,7 @@ export class LiveKitSession {
   private async waitForSourcePlayout(): Promise<void> {
     const source = this.source;
     if (!source) return;
-    await source.waitForPlayout().catch(() => undefined);
+    await Promise.race([source.waitForPlayout().catch(() => undefined), delay(800)]);
   }
 
   private async sendEndTone(): Promise<void> {

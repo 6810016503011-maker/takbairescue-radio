@@ -18,6 +18,7 @@ export type BridgeConfig = {
   port: number;
   sampleRate: 16000;
   frameMs: 20;
+  recycleAfterZello: boolean;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): BridgeConfig {
@@ -51,6 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BridgeConfig {
     port,
     sampleRate: 16000,
     frameMs: 20,
+    recycleAfterZello: env["RECYCLE_AFTER_ZELLO"]?.trim() === "1",
   };
 }
 

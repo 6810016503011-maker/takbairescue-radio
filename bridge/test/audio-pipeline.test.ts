@@ -142,7 +142,7 @@ describe("zello to livekit pipeline", () => {
           output.push(packedInt16(pcm));
         },
       },
-      { jitterMs: 80, outputRate: LIVEKIT_OUTPUT_RATE, frameMs: FRAME_MS },
+      { jitterMs: 80, maxJitterMs: 2000, outputRate: LIVEKIT_OUTPUT_RATE, frameMs: FRAME_MS },
     );
     pipeline.begin(HEADER);
     const pushStarted = Date.now();
@@ -222,3 +222,31 @@ function concat(parts: Int16Array[]): Int16Array {
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+describe("jitter resync", () => {
+  it("resyncs instead of growing an unbounded jitter buffer", async () => {
+    const codec = new OpusCodec(RATE_16K);
+    const pipeline = new ZelloAudioPipeline(
+      {
+        decode: (opus) => codec.decodePacket(opus, HEADER),
+        conceal: () => codec.conceal(HEADER),
+        send: async () => undefined,
+      },
+      { jitterMs: 80, maxJitterMs: 160, outputRate: LIVEKIT_OUTPUT_RATE, frameMs: FRAME_MS },
+    );
+    pipeline.begin(HEADER);
+    const source = tone(FRAME_16K * 40, 1000); // 800 ms of audio in one burst
+    for (let index = 0; index < 40; index += 1) {
+      pipeline.push(codec.encode(source.subarray(index * FRAME_16K, (index + 1) * FRAME_16K), RATE_16K), index + 1);
+    }
+    assert.ok(
+      pipeline.snapshot.resyncs > 0,
+      `expected resyncs after an 800 ms burst into a 160 ms cap, got ${pipeline.snapshot.resyncs}`,
+    );
+    assert.ok(
+      pipeline.snapshot.queuedSamples <= (LIVEKIT_OUTPUT_RATE * 200) / 1000,
+      `queue grew to ${pipeline.snapshot.queuedSamples} samples`,
+    );
+    await pipeline.end("stream_stop");
+  });
+});

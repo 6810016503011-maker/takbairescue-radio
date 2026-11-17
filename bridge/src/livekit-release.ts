@@ -39,7 +39,9 @@ export function isMicrophoneSource(source: unknown): boolean {
 export function shouldRecycleParticipant(input: {
   hadPublication: boolean;
   closing: boolean;
+  enabled?: boolean;
 }): boolean {
+  if (input.enabled === false) return false;
   return input.hadPublication && !input.closing;
 }
 

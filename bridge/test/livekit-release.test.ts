@@ -32,6 +32,7 @@ describe("shouldRecycleParticipant", () => {
     assert.equal(shouldRecycleParticipant({ hadPublication: true, closing: false }), true);
     assert.equal(shouldRecycleParticipant({ hadPublication: false, closing: false }), false);
     assert.equal(shouldRecycleParticipant({ hadPublication: true, closing: true }), false);
+    assert.equal(shouldRecycleParticipant({ hadPublication: true, closing: false, enabled: false }), false);
   });
 });
 

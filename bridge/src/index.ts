@@ -21,6 +21,11 @@ async function main(): Promise<void> {
     );
   }
   console.info(`Zello codec header ${codecHeaderBase64({ sampleRate: config.sampleRate, framesPerPacket: 1, frameSizeMs: config.frameMs })}`);
+  console.info(
+    config.recycleAfterZello
+      ? "LiveKit will unpublish and recycle after each Zello stream (RECYCLE_AFTER_ZELLO=1)"
+      : "LiveKit keeps the Zello microphone published; mute plus EOT after each stream, no recycle",
+  );
   const abort = new AbortController();
   process.once("SIGTERM", () => abort.abort());
   process.once("SIGINT", () => abort.abort());
@@ -83,15 +88,15 @@ function ensurePatch(config: BridgeConfig): CrossPatch {
     onFloor: (next) => {
       floor = next;
     },
-    beginZelloPlay: (incoming) => {
+    beginZelloPlay: (incoming, meta) => {
       codec.reset();
-      pipeline.begin(incoming);
+      pipeline.begin(incoming, meta);
     },
     playZelloOpus: (opus, packetId) => {
       pipeline.push(opus, packetId);
     },
-    endZelloPlay: () => pipeline.end(),
-    abortZelloPlay: () => pipeline.reset(),
+    endZelloPlay: (reason) => pipeline.end(reason ?? "stream_stop"),
+    abortZelloPlay: (reason) => pipeline.reset(reason ?? "abort"),
   });
   return sessions.patch;
 }

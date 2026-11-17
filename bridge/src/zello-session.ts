@@ -160,11 +160,17 @@ export class ZelloSession {
       if (!from || from.toLowerCase() === this.options.username.toLowerCase()) return;
       const streamId = Number(message["stream_id"]);
       const header = typeof message["codec_header"] === "string" ? decodeCodecHeader(message["codec_header"]) : null;
-      if (Number.isInteger(streamId)) this.events.onStreamStart(from, streamId, header);
+      if (Number.isInteger(streamId)) {
+        console.info(`Zello on_stream_start speaker=${from} stream=${streamId} header=${String(message["codec_header"] ?? "-")}`);
+        this.events.onStreamStart(from, streamId, header);
+      }
     }
     if (message["command"] === "on_stream_stop") {
       const streamId = Number(message["stream_id"]);
-      if (Number.isInteger(streamId)) this.events.onStreamStop(streamId);
+      if (Number.isInteger(streamId)) {
+        console.info(`Zello on_stream_stop stream=${streamId}`);
+        this.events.onStreamStop(streamId);
+      }
     }
   }
 }
