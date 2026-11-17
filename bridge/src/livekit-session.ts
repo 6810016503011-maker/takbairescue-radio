@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+
 import { AccessToken, TrackSource as ServerTrackSource } from "livekit-server-sdk";
 import {
   AudioFrame,
@@ -17,6 +21,11 @@ import {
 } from "@livekit/rtc-node";
 
 import type { BridgeConfig } from "./config.js";
+import {
+  FLOOR_RELEASE_SETTLE_MS,
+  localMicrophoneSids,
+  shouldRecycleParticipant,
+} from "./livekit-release.js";
 
 const SAMPLE_RATE = 16000;
 
@@ -26,6 +35,10 @@ export class LiveKitSession {
   private track: LocalAudioTrack | null = null;
   private publicationSid = "";
   private publishing: Promise<void> = Promise.resolve();
+  private abort: AbortSignal | null = null;
+  private closing = false;
+  private recycling = false;
+  private endSession: ((error?: Error) => void) | null = null;
 
   constructor(
     private readonly config: BridgeConfig,
@@ -39,9 +52,66 @@ export class LiveKitSession {
   ) {}
 
   async connect(signal: AbortSignal): Promise<void> {
+    this.abort = signal;
+    this.closing = false;
+    await this.join();
+    this.events.onReady();
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        this.closing = true;
+        void this.unpublish();
+        if (error && !signal.aborted) reject(error);
+        else resolve();
+      };
+      this.endSession = finish;
+      signal.addEventListener("abort", () => finish(), { once: true });
+    });
+  }
+
+  async publishStart(): Promise<void> {
+    this.publishing = this.publishing.then(() => this.openTrack());
+    await this.publishing;
+  }
+
+  async publishPcm(pcm: Int16Array): Promise<void> {
+    const source = this.source;
+    if (!source || pcm.length === 0) return;
+    await source.captureFrame(new AudioFrame(pcm, SAMPLE_RATE, 1, pcm.length));
+  }
+
+  async publishStop(): Promise<void> {
+    this.publishing = this.publishing.then(() => this.releasePublishedTrack());
+    await this.publishing;
+  }
+
+  close(): void {
+    this.closing = true;
+    void this.room?.disconnect();
+  }
+
+  private async releasePublishedTrack(): Promise<void> {
+    const hadPublication = Boolean(this.publicationSid || this.track);
+    await this.sendEndTone();
+    const muted = await this.mutePublished();
+    if (muted) await delay(FLOOR_RELEASE_SETTLE_MS);
+    await this.unpublish();
+    if (!shouldRecycleParticipant({ hadPublication, closing: this.closing })) return;
+    await delay(FLOOR_RELEASE_SETTLE_MS);
+    await this.recycleParticipant();
+  }
+
+  private async join(): Promise<void> {
     const token = await this.token();
     const room = new Room();
     this.room = room;
+    this.bind(room);
+    await room.connect(this.config.livekitUrl, token, { autoSubscribe: true, dynacast: false });
+  }
+
+  private bind(room: Room): void {
     room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
       if (!this.isRemoteMic(publication, participant)) return;
       if (!publication.muted) this.emitTalkStart(participant);
@@ -66,41 +136,34 @@ export class LiveKitSession {
     room.on(RoomEvent.ParticipantDisconnected, (participant) => {
       this.events.onTalkStop(participant.identity);
     });
-    room.on(RoomEvent.Disconnected, () => this.events.onClose());
-    await room.connect(this.config.livekitUrl, token, { autoSubscribe: true, dynacast: false });
-    this.events.onReady();
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const finish = (error?: Error) => {
-        if (settled) return;
-        settled = true;
-        void this.unpublish();
-        if (error && !signal.aborted) reject(error);
-        else resolve();
-      };
-      signal.addEventListener("abort", () => finish(), { once: true });
-      room.once(RoomEvent.Disconnected, () => finish(new Error("LiveKit disconnected")));
+    room.on(RoomEvent.Disconnected, () => {
+      // Ignore the room we just left during a floor-release recycle so /health
+      // stays connected and supervise does not start a second session.
+      if (this.recycling || this.room !== room) return;
+      this.events.onClose();
+      this.endSession?.(new Error("LiveKit disconnected"));
     });
   }
 
-  async publishStart(): Promise<void> {
-    this.publishing = this.publishing.then(() => this.openTrack());
-    await this.publishing;
-  }
-
-  async publishPcm(pcm: Int16Array): Promise<void> {
-    const source = this.source;
-    if (!source || pcm.length === 0) return;
-    await source.captureFrame(new AudioFrame(pcm, SAMPLE_RATE, 1, pcm.length));
-  }
-
-  async publishStop(): Promise<void> {
-    await this.sendEndTone();
-    await this.unpublish();
-  }
-
-  close(): void {
-    void this.room?.disconnect();
+  private async recycleParticipant(): Promise<void> {
+    if (this.recycling || this.closing || !this.room) return;
+    const signal = this.abort;
+    if (signal?.aborted) return;
+    this.recycling = true;
+    const previous = this.room;
+    try {
+      console.info("Recycling LiveKit participant so web clients release the floor");
+      await previous.disconnect();
+      if (this.room === previous) this.room = null;
+      if (this.closing || signal?.aborted) return;
+      await this.join();
+    } catch (error) {
+      console.error("LiveKit participant recycle failed", error);
+      this.events.onClose();
+      this.endSession?.(error instanceof Error ? error : new Error("LiveKit recycle failed"));
+    } finally {
+      this.recycling = false;
+    }
   }
 
   private emitTalkStart(participant: Participant): void {
@@ -165,15 +228,42 @@ export class LiveKitSession {
     });
   }
 
+  private async mutePublished(): Promise<boolean> {
+    const track = this.track;
+    if (!track) return false;
+    try {
+      const muted = await muteLocalAudioTrack(track, true);
+      if (muted) console.info("LiveKit muted local microphone so web clients can release the floor");
+      return muted;
+    } catch (error) {
+      console.warn("LiveKit local track mute failed", error);
+      return false;
+    }
+  }
+
   private async unpublish(): Promise<void> {
-    const sid = this.publicationSid;
     const room = this.room;
+    const fallbackSid = this.publicationSid;
+    const publications = room?.localParticipant
+      ? [...room.localParticipant.trackPublications.values()]
+      : [];
+    const sids = localMicrophoneSids(publications, fallbackSid);
     this.publicationSid = "";
     this.track = null;
     const source = this.source;
     this.source = null;
-    if (room?.localParticipant && sid) {
-      await room.localParticipant.unpublishTrack(sid, true).catch(() => undefined);
+    const local = room?.localParticipant;
+    if (local) {
+      for (const sid of sids) {
+        try {
+          await local.unpublishTrack(sid, true);
+          console.info(`LiveKit unpublished microphone ${sid}`);
+        } catch (error) {
+          console.error(`LiveKit unpublish failed for ${sid}`, error);
+        }
+      }
+    } else if (fallbackSid) {
+      console.warn(`LiveKit unpublish skipped, no local participant for ${fallbackSid}`);
     }
     await source?.close().catch(() => undefined);
   }
@@ -194,4 +284,33 @@ export class LiveKitSession {
     });
     return access.toJwt();
   }
+}
+
+function loadFfiClient(): { instance: { request: (req: unknown) => { muted?: boolean } } } {
+  const require = createRequire(import.meta.url);
+  const rtcEntry = require.resolve("@livekit/rtc-node");
+  const dir = path.dirname(rtcEntry);
+  for (const name of ["ffi_client.cjs", "ffi_client.js"] as const) {
+    const candidate = path.join(dir, name);
+    if (!existsSync(candidate)) continue;
+    const loaded = require(candidate) as {
+      FfiClient?: { instance: { request: (req: unknown) => { muted?: boolean } } };
+    };
+    if (loaded.FfiClient) return loaded.FfiClient;
+  }
+  throw new Error("LiveKit FfiClient module not found");
+}
+
+function muteLocalAudioTrack(track: LocalAudioTrack, mute: boolean): boolean {
+  const response = loadFfiClient().instance.request({
+    message: {
+      case: "localTrackMute",
+      value: { trackHandle: track.ffi_handle.handle, mute },
+    },
+  });
+  return response?.muted === mute;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
