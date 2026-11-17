@@ -3,7 +3,7 @@ import { expectedPacketSamples, outputPacketSamples, packedInt16, resampleInt16 
 import type { CodecHeader } from "./packets.js";
 
 export const LIVEKIT_OUTPUT_RATE = 48_000;
-export const JITTER_BUFFER_MS = 350;
+export const JITTER_BUFFER_MS = 400;
 export const JITTER_MAX_MS = 800;
 export const OUTPUT_FRAME_MS = 10;
 
@@ -62,6 +62,9 @@ export class ZelloAudioPipeline {
   private readonly probe: StreamProbe;
   private readonly log: ((line: string) => void) | undefined;
   private framePool: Int16Array | null = null;
+  private primed = false;
+  private lastArrivalTime = 0;
+  private readonly onPrimed: (() => Promise<void>) | undefined;
 
   constructor(
     private readonly ports: {
@@ -77,6 +80,7 @@ export class ZelloAudioPipeline {
       frameMs?: number;
       probe?: StreamProbe;
       log?: (line: string) => void;
+      onPrimed?: () => Promise<void>;
     },
   ) {
     this.clock = options?.clock ?? defaultClock;
@@ -86,6 +90,7 @@ export class ZelloAudioPipeline {
     this.frameMs = options?.frameMs ?? OUTPUT_FRAME_MS;
     this.probe = options?.probe ?? new StreamProbe();
     this.log = options?.log;
+    this.onPrimed = options?.onPrimed;
     this.targetJitterMs = this.jitterMs;
   }
 
@@ -104,6 +109,8 @@ export class ZelloAudioPipeline {
     this.queuedSamples = 0;
     this.flushing = false;
     this.started = false;
+    this.primed = false;
+    this.lastArrivalTime = 0;
     this.endReason = "stream_stop";
     this.reported = false;
     this.targetJitterMs = this.jitterMs;
@@ -117,7 +124,8 @@ export class ZelloAudioPipeline {
   }
 
   push(opus: Uint8Array, packetId?: number): void {
-    this.probe.noteArrival(this.clock.now());
+    this.lastArrivalTime = this.clock.now();
+    this.probe.noteArrival(this.lastArrivalTime);
     const lost = this.lostPackets(packetId);
     for (let index = 0; index < lost; index += 1) {
       this.enqueueRaw(this.ports.conceal(this.header));
@@ -158,6 +166,7 @@ export class ZelloAudioPipeline {
     this.queuedSamples = 0;
     this.flushing = false;
     this.started = false;
+    this.primed = false;
     this.lastPacketId = null;
     this.finish(reason);
   }
@@ -216,6 +225,12 @@ export class ZelloAudioPipeline {
     const generation = this.generation;
     this.flushing = true;
     try {
+      if (!this.primed) {
+        this.primed = true;
+        if (this.onPrimed) await this.onPrimed();
+        if (generation !== this.generation) return;
+        this.armUnderrunWatch(generation);
+      }
       while (generation === this.generation) {
         const frameSamples = this.frameSamples();
         if (this.queuedSamples >= frameSamples) {
@@ -249,6 +264,21 @@ export class ZelloAudioPipeline {
     if (generation === this.generation && this.started && (this.queuedSamples >= this.frameSamples() || this.ending)) {
       void this.flush();
     }
+  }
+
+  private armUnderrunWatch(generation: number): void {
+    const tick = (): void => {
+      if (generation !== this.generation || this.ending || !this.started) return;
+      const sincePacket = this.clock.now() - this.lastArrivalTime;
+      if (this.queuedSamples < this.frameSamples() && sincePacket >= this.frameMs * 2) {
+        this.stats.underruns += 1;
+        this.enqueueRaw(this.ports.conceal(this.header));
+        void this.flush();
+      }
+      this.timer = this.clock.setTimeout(tick, this.frameMs);
+    };
+    this.stopTimer();
+    this.timer = this.clock.setTimeout(tick, this.frameMs);
   }
 
   private takeFrame(frameSamples: number): Int16Array {

@@ -76,6 +76,10 @@ function ensurePatch(config: BridgeConfig): CrossPatch {
     send: async (pcm) => {
       await sessions.livekit?.publishPcm(pcm);
     },
+  }, {
+    onPrimed: async () => {
+      await sessions.livekit?.unmutePublished();
+    },
   });
   sessions.codec = codec;
   sessions.pipeline = pipeline;

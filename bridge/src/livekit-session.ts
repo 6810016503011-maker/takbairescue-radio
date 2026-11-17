@@ -80,6 +80,12 @@ export class LiveKitSession {
   async publishStart(): Promise<void> {
     this.playEpoch += 1;
     const epoch = this.playEpoch;
+    this.publishing = this.publishing.then(() => this.ensurePublished(epoch));
+    await this.publishing;
+  }
+
+  async unmutePublished(): Promise<void> {
+    const epoch = this.playEpoch;
     this.publishing = this.publishing.then(() => this.ensurePublishedUnmuted(epoch));
     await this.publishing;
   }
@@ -219,9 +225,13 @@ export class LiveKitSession {
     }
   }
 
-  private async ensurePublishedUnmuted(epoch: number): Promise<void> {
+  private async ensurePublished(epoch: number): Promise<void> {
     if (epoch !== this.playEpoch) return;
     if (!this.track || !this.source) await this.openTrack();
+  }
+
+  private async ensurePublishedUnmuted(epoch: number): Promise<void> {
+    await this.ensurePublished(epoch);
     if (epoch !== this.playEpoch) return;
     const track = this.track;
     if (!track) return;

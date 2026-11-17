@@ -147,12 +147,14 @@ async function run(): Promise<void> {
   const artifacts = "/tmp/livekit-tone-artifacts";
   mkdirSync(artifacts, { recursive: true });
   const skipBridge = process.argv.includes("--direct-only");
+  const skipDirect = process.argv.includes("--bridge-only");
   const results: Record<string, unknown>[] = [];
 
   const subscriberId = `debug-recorder-${Date.now().toString(36)}`;
   const subscriber = await connect(subscriberId, false);
   console.info("subscriber_joined");
 
+  if (!skipDirect) {
   const localIdentity = `debug-publisher-${Date.now().toString(36)}`;
   const localTrackPromise = waitForPrefix(subscriber, "debug-publisher-", 20_000);
   const publisher = await connect(localIdentity, true);
@@ -182,6 +184,7 @@ async function run(): Promise<void> {
   console.info(JSON.stringify(results[results.length - 1]));
 
   await disconnectRoom(publisher);
+  }
 
   if (skipBridge) {
     await disconnectRoom(subscriber);
