@@ -1,0 +1,30 @@
+// PRODUCTION radio on Cloudflare Workers.
+// Deploy with: RADIO_HOST=cloudflare wrangler deploy -c wrangler.prod.jsonc
+// Do not overwrite wrangler.jsonc — that file is the TEST site config.
+// Secrets stay in `wrangler secret put`, never in this file.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "takbairescue-radio",
+  "account_id": "9eef56179f2a0ad1be2719a26400e086",
+  "main": "./src/server.ts",
+  "compatibility_date": "2026-11-17",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true
+  },
+  "kv_namespaces": [
+    {
+      "binding": "RADIO_STATE",
+      "id": "c5a579475907476680b356907359054d"
+    }
+  ],
+  "vars": {
+    "LIVEKIT_URL": "wss://takbai-radio-qr5kbnff.livekit.cloud",
+    "LIVEKIT_ROOM": "rescuetakbai",
+    "ZELLO_BRIDGE_URL": "https://takbai-zello-bridge-test.onrender.com",
+    "BACKUP_WS_URL": "wss://rescue-radio-backup.bvjcjhhffhgvc.workers.dev"
+  }
+}
