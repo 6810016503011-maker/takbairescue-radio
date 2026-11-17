@@ -26,6 +26,7 @@ export class CrossPatch {
   private zelloHang: unknown = null;
   private maxTalk: unknown = null;
   private incomingStreamId: number | null = null;
+  private incomingHeader: CodecHeader | null = null;
   private readonly priorities = new Map<string, boolean>();
   private readonly livekitArmed = new Set<string>();
   private readonly clock: PatchClock;
@@ -47,6 +48,10 @@ export class CrossPatch {
       encode: (pcm: Int16Array) => Uint8Array;
       decode: (opus: Uint8Array) => Int16Array;
       onFloor: (floor: Floor) => void;
+      beginZelloPlay?: (header: CodecHeader | null) => void;
+      playZelloOpus?: (opus: Uint8Array, packetId: number, header: CodecHeader | null) => void;
+      endZelloPlay?: () => Promise<void>;
+      abortZelloPlay?: () => void;
     },
     options?: {
       livekitHangMs?: number;
@@ -100,23 +105,29 @@ export class CrossPatch {
     this.apply({ type: "livekit-stop", speaker });
   }
 
-  zelloStart(speaker: string, streamId: number): void {
+  zelloStart(speaker: string, streamId: number, header?: CodecHeader | null): void {
     if (speaker.toLowerCase() === this.ports.username.toLowerCase()) return;
+    if (header) this.incomingHeader = header;
     this.apply({ type: "zello-start", speaker });
     if (this.floor.holder === "zello") {
       this.incomingStreamId = streamId;
+      if (header) this.incomingHeader = header;
       this.bumpZelloHang();
       this.ensureMaxTalk();
     }
   }
 
-  zelloAudio(streamId: number, opus: Uint8Array): void {
+  zelloAudio(streamId: number, opus: Uint8Array, packetId = 0): void {
     if (this.floor.holder !== "zello") return;
     if (this.incomingStreamId !== null && streamId !== this.incomingStreamId) {
       this.incomingStreamId = streamId;
     }
     if (streamId !== this.incomingStreamId) return;
     this.bumpZelloHang();
+    if (this.ports.playZelloOpus) {
+      this.ports.playZelloOpus(opus, packetId, this.incomingHeader);
+      return;
+    }
     const pcm = this.ports.decode(opus);
     void this.ports.livekitSend(pcm).catch((error: unknown) => console.error(error));
   }
@@ -141,7 +152,11 @@ export class CrossPatch {
     if (next.effect === "take-livekit") {
       this.pending = [];
       this.outbound = [];
-      if (previous.holder === "zello") void this.ports.livekitStop().catch((error: unknown) => console.error(error));
+      if (previous.holder === "zello") {
+        this.incomingHeader = null;
+        this.ports.abortZelloPlay?.();
+        void this.ports.livekitStop().catch((error: unknown) => console.error(error));
+      }
       this.clearZelloHang();
       this.starting = true;
       this.ensureMaxTalk();
@@ -163,6 +178,7 @@ export class CrossPatch {
     if (next.effect === "take-zello") {
       this.clearLivekitHang();
       this.ensureMaxTalk();
+      this.ports.beginZelloPlay?.(this.incomingHeader);
       void this.ports.livekitStart().catch((error: unknown) => console.error(error));
       return;
     }
@@ -177,7 +193,16 @@ export class CrossPatch {
     }
     if (previous.holder === "zello") {
       console.info(`LiveKit unpublish after Zello speaker ${previous.speaker} stopped`);
-      void this.ports.livekitStop().catch((error: unknown) => console.error(error));
+      this.incomingHeader = null;
+      if (this.ports.endZelloPlay) {
+        void this.ports
+          .endZelloPlay()
+          .catch((error: unknown) => console.error(error))
+          .then(() => this.ports.livekitStop())
+          .catch((error: unknown) => console.error(error));
+      } else {
+        void this.ports.livekitStop().catch((error: unknown) => console.error(error));
+      }
     }
   }
 

@@ -12,7 +12,7 @@ import {
 export type ZelloEvents = {
   onOnline: () => void;
   onStreamStart: (speaker: string, streamId: number, header: CodecHeader | null) => void;
-  onAudio: (streamId: number, opus: Uint8Array) => void;
+  onAudio: (streamId: number, opus: Uint8Array, packetId: number) => void;
   onStreamStop: (streamId: number) => void;
   onClose: (error?: Error) => void;
 };
@@ -140,7 +140,7 @@ export class ZelloSession {
       const bytes = toBytes(data);
       const packet = decodeAudioPacket(bytes);
       if (!packet || packet.streamId === this.outgoingStreamId) return;
-      this.events.onAudio(packet.streamId, packet.opus);
+      this.events.onAudio(packet.streamId, packet.opus, packet.packetId);
       return;
     }
     let message: Record<string, unknown>;

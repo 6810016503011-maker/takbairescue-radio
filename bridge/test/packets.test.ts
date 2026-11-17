@@ -24,6 +24,15 @@ describe("zello packets", () => {
     });
   });
 
+  it("decodes the common 16 kHz 20 ms Zello header", () => {
+    assert.equal(codecHeaderBase64({ sampleRate: 16000, framesPerPacket: 1, frameSizeMs: 20 }), "gD4BFA==");
+    assert.deepEqual(decodeCodecHeader("gD4BFA=="), {
+      sampleRate: 16000,
+      framesPerPacket: 1,
+      frameSizeMs: 20,
+    });
+  });
+
   it("round-trips an opus payload behind the 9-byte header", () => {
     const opus = Uint8Array.of(1, 2, 3, 4);
     const packet = encodeAudioPacket({ streamId: 22695, packetId: 0, opus });

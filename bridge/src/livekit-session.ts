@@ -21,13 +21,16 @@ import {
 } from "@livekit/rtc-node";
 
 import type { BridgeConfig } from "./config.js";
+import { LIVEKIT_OUTPUT_RATE } from "./audio-pipeline.js";
 import {
   FLOOR_RELEASE_SETTLE_MS,
   localMicrophoneSids,
   shouldRecycleParticipant,
 } from "./livekit-release.js";
+import { packedInt16 } from "./pcm.js";
 
-const SAMPLE_RATE = 16000;
+const SUBSCRIBE_RATE = 16000;
+const PUBLISH_RATE = LIVEKIT_OUTPUT_RATE;
 
 export class LiveKitSession {
   private room: Room | null = null;
@@ -39,6 +42,8 @@ export class LiveKitSession {
   private closing = false;
   private recycling = false;
   private endSession: ((error?: Error) => void) | null = null;
+  private pendingFrames: Int16Array[] = [];
+  private capturing: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly config: BridgeConfig,
@@ -77,9 +82,10 @@ export class LiveKitSession {
   }
 
   async publishPcm(pcm: Int16Array): Promise<void> {
-    const source = this.source;
-    if (!source || pcm.length === 0) return;
-    await source.captureFrame(new AudioFrame(pcm, SAMPLE_RATE, 1, pcm.length));
+    if (pcm.length === 0) return;
+    const frame = packedInt16(pcm);
+    this.capturing = this.capturing.then(() => this.capturePacked(frame));
+    await this.capturing;
   }
 
   async publishStop(): Promise<void> {
@@ -94,6 +100,7 @@ export class LiveKitSession {
 
   private async releasePublishedTrack(): Promise<void> {
     const hadPublication = Boolean(this.publicationSid || this.track);
+    await this.waitForSourcePlayout();
     await this.sendEndTone();
     const muted = await this.mutePublished();
     if (muted) await delay(FLOOR_RELEASE_SETTLE_MS);
@@ -183,7 +190,7 @@ export class LiveKitSession {
 
   private async consume(track: RemoteAudioTrack, participant: RemoteParticipant): Promise<void> {
     const speaker = participant.identity;
-    const stream = new AudioStream(track, SAMPLE_RATE, 1);
+    const stream = new AudioStream(track, SUBSCRIBE_RATE, 1);
     const reader = stream.getReader();
     try {
       while (true) {
@@ -199,16 +206,42 @@ export class LiveKitSession {
 
   private async openTrack(): Promise<void> {
     if (this.track || !this.room) return;
-    const source = new AudioSource(SAMPLE_RATE, 1);
+    const source = new AudioSource(PUBLISH_RATE, 1, 1000);
+    this.source = source;
+    await this.flushPending(source);
     const track = LocalAudioTrack.createAudioTrack("zello", source);
     const options = new TrackPublishOptions();
     options.source = TrackSource.SOURCE_MICROPHONE;
     const local = this.room.localParticipant;
     if (!local) throw new Error("LiveKit room has no local participant");
     const publication = await local.publishTrack(track, options);
-    this.source = source;
     this.track = track;
     this.publicationSid = publication.sid ?? "";
+  }
+
+  private async capturePacked(frame: Int16Array): Promise<void> {
+    const source = this.source;
+    if (!source || this.closing) {
+      this.pendingFrames.push(frame);
+      if (this.pendingFrames.length > 100) this.pendingFrames.shift();
+      return;
+    }
+    await this.flushPending(source);
+    await source.captureFrame(new AudioFrame(frame, PUBLISH_RATE, 1, frame.length));
+  }
+
+  private async flushPending(source: AudioSource): Promise<void> {
+    const pending = this.pendingFrames;
+    this.pendingFrames = [];
+    for (const frame of pending) {
+      await source.captureFrame(new AudioFrame(frame, PUBLISH_RATE, 1, frame.length));
+    }
+  }
+
+  private async waitForSourcePlayout(): Promise<void> {
+    const source = this.source;
+    if (!source) return;
+    await source.waitForPlayout().catch(() => undefined);
   }
 
   private async sendEndTone(): Promise<void> {
@@ -250,6 +283,7 @@ export class LiveKitSession {
     const sids = localMicrophoneSids(publications, fallbackSid);
     this.publicationSid = "";
     this.track = null;
+    this.pendingFrames = [];
     const source = this.source;
     this.source = null;
     const local = room?.localParticipant;

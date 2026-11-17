@@ -42,3 +42,5 @@ blob-report
 *.njsproj
 *.sln
 *.sw?
+# Generated audio quality fixtures
+bridge/test/artifacts/

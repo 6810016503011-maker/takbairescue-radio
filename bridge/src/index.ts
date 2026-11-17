@@ -2,6 +2,7 @@ import { loadConfig, type BridgeConfig } from "./config.js";
 import type { Floor } from "./floor.js";
 import { LiveKitSession } from "./livekit-session.js";
 import { OpusCodec } from "./opus.js";
+import { ZelloAudioPipeline } from "./audio-pipeline.js";
 import { CrossPatch } from "./patch.js";
 import { codecHeaderBase64 } from "./packets.js";
 import { createSnapshot, startStatusServer, type LinkState } from "./status.js";
@@ -50,6 +51,13 @@ function ensurePatch(config: BridgeConfig): CrossPatch {
   if (sessions.patch) return sessions.patch;
   const codec = new OpusCodec(config.sampleRate);
   const header = { sampleRate: config.sampleRate, framesPerPacket: 1, frameSizeMs: config.frameMs };
+  const pipeline = new ZelloAudioPipeline({
+    decode: (opus, incoming) => codec.decodePacket(opus, incoming),
+    conceal: (incoming) => codec.conceal(incoming),
+    send: async (pcm) => {
+      await sessions.livekit?.publishPcm(pcm);
+    },
+  });
   sessions.patch = new CrossPatch({
     frameSamples: (config.sampleRate * config.frameMs) / 1000,
     header,
@@ -75,6 +83,15 @@ function ensurePatch(config: BridgeConfig): CrossPatch {
     onFloor: (next) => {
       floor = next;
     },
+    beginZelloPlay: (incoming) => {
+      codec.reset();
+      pipeline.begin(incoming);
+    },
+    playZelloOpus: (opus, packetId) => {
+      pipeline.push(opus, packetId);
+    },
+    endZelloPlay: () => pipeline.end(),
+    abortZelloPlay: () => pipeline.reset(),
   });
   return sessions.patch;
 }
@@ -117,8 +134,8 @@ async function runZello(config: BridgeConfig, signal: AbortSignal): Promise<void
       onOnline: () => {
         zello = "online";
       },
-      onStreamStart: (speaker, streamId) => patch.zelloStart(speaker, streamId),
-      onAudio: (streamId, opus) => patch.zelloAudio(streamId, opus),
+      onStreamStart: (speaker, streamId, incoming) => patch.zelloStart(speaker, streamId, incoming),
+      onAudio: (streamId, opus, packetId) => patch.zelloAudio(streamId, opus, packetId),
       onStreamStop: (streamId) => patch.zelloStop(streamId),
       onClose: () => {
         zello = "disconnected";
