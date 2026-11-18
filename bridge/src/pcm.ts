@@ -5,6 +5,27 @@ export function packedInt16(pcm: ArrayLike<number>): Int16Array {
   return copy;
 }
 
+/**
+ * Cheap exact 2x upsample (linear midpoints). Used when opusscript can
+ * decode 120 ms only at 24 kHz (its PCM buffer is 2880 samples) and LiveKit
+ * needs 48 kHz. The source is already narrowband, so a full sinc is wasted.
+ */
+export function upsample2xInt16(input: Int16Array): Int16Array {
+  if (input.length === 0) return new Int16Array(0);
+  const packed = packedInt16(input);
+  const output = new Int16Array(packed.length * 2);
+  for (let index = 0; index < packed.length - 1; index += 1) {
+    const current = packed[index]!;
+    const next = packed[index + 1]!;
+    output[index * 2] = current;
+    output[index * 2 + 1] = clipInt16((current + next) / 2);
+  }
+  const last = packed[packed.length - 1]!;
+  output[(packed.length - 1) * 2] = last;
+  output[(packed.length - 1) * 2 + 1] = last;
+  return output;
+}
+
 export function clipInt16(value: number): number {
   if (value > 32767) return 32767;
   if (value < -32768) return -32768;
