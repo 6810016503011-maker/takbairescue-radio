@@ -5,9 +5,9 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { ZelloAudioPipeline, LIVEKIT_OUTPUT_RATE } from "../src/audio-pipeline.ts";
-import { OpusCodec } from "../src/opus.ts";
+import { OpusCodec, decodeRateForPacket } from "../src/opus.ts";
 import { decodeCodecHeader } from "../src/packets.ts";
-import { packedInt16, pcmRms, resampleInt16, resampleNearest } from "../src/pcm.ts";
+import { packedInt16, pcmRms, resampleInt16, resampleNearest, upsample2xInt16 } from "../src/pcm.ts";
 import { writeWav16 } from "../src/wav.ts";
 
 const RATE_16K = 16000;
@@ -286,3 +286,66 @@ describe("48 kHz opus decode", () => {
     assert.ok(elapsed < 500, `48 kHz decode of 12 s took ${elapsed.toFixed(1)}ms`);
   });
 });
+
+describe("main-channel 8 kHz 2 x 60 ms packets (QB8CPA==)", () => {
+  const header = decodeCodecHeader("QB8CPA==");
+
+  it("selects 24 kHz decode because 120 ms does not fit in opusscript at 48 kHz", () => {
+    assert.ok(header);
+    assert.equal(header.sampleRate, 8000);
+    assert.equal(header.framesPerPacket, 2);
+    assert.equal(header.frameSizeMs, 60);
+    assert.equal(decodeRateForPacket(header, 48000), 24000);
+    assert.equal(decodeRateForPacket({ sampleRate: 16000, framesPerPacket: 1, frameSizeMs: 60 }, 48000), 48000);
+  });
+
+  it("keeps both 60 ms tones instead of padding the second half with silence", () => {
+    assert.ok(header);
+    const codec = new OpusCodec(8000);
+    const frameA = tone((8000 * 60) / 1000, 440, 0, 8000);
+    const frameB = tone((8000 * 60) / 1000, 880, 0, 8000);
+    const packet = packCode2(codec.encode(frameA, 8000), codec.encode(frameB, 8000));
+    const pcm = codec.decodePacket(packet, header, 48000);
+    assert.equal(pcm.length, 5760);
+    const first = pcm.subarray(0, 2880);
+    const second = pcm.subarray(2880);
+    assert.ok(pcmRms(first) > 1000, `first 60 ms too quiet, rms ${pcmRms(first)}`);
+    assert.ok(pcmRms(second) > 1000, `second 60 ms too quiet (likely silence padding), rms ${pcmRms(second)}`);
+    const first440 = goertzelPower(first, 48000, 440);
+    const first880 = goertzelPower(first, 48000, 880);
+    const second440 = goertzelPower(second, 48000, 440);
+    const second880 = goertzelPower(second, 48000, 880);
+    assert.ok(first440 > first880 * 3, `first half should be 440 Hz, 440=${first440} 880=${first880}`);
+    assert.ok(second880 > second440 * 3, `second half should be 880 Hz, 880=${second880} 440=${second440}`);
+    assert.equal(gapCount(pcm, 480, 200), 0);
+  });
+});
+
+describe("2x upsample", () => {
+  it("doubles a 24 kHz buffer to 48 kHz", () => {
+    const input = tone(240, 1000, 0, 24000);
+    const output = upsample2xInt16(input);
+    assert.equal(output.length, 480);
+    assert.ok(pcmRms(output) > pcmRms(input) * 0.8);
+  });
+});
+
+function packCode2(first: Uint8Array, second: Uint8Array): Uint8Array {
+  const frameA = first.subarray(1);
+  const frameB = second.subarray(1);
+  const toc = ((first[0] ?? 0) & 0xfc) | 2;
+  const length = encodeOpusLength(frameA.length);
+  const packet = new Uint8Array(1 + length.length + frameA.length + frameB.length);
+  packet[0] = toc;
+  packet.set(length, 1);
+  packet.set(frameA, 1 + length.length);
+  packet.set(frameB, 1 + length.length + frameA.length);
+  return packet;
+}
+
+function encodeOpusLength(value: number): Uint8Array {
+  if (value < 252) return Uint8Array.of(value);
+  const first = 252 + ((value - 252) & 3);
+  const second = (value - first) >> 2;
+  return Uint8Array.of(first, second);
+}
