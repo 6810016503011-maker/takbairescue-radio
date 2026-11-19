@@ -1,4 +1,4 @@
-import { RoomServiceClient, TokenVerifier, TrackSource } from "livekit-server-sdk";
+import { DataPacket_Kind, RoomServiceClient, TokenVerifier, TrackSource } from "livekit-server-sdk";
 
 import { normalizeCallsign } from "@/lib/radio-access";
 import { secretMatches, type EffectiveRadioConfig } from "@/lib/radio-auth.server";
@@ -7,6 +7,8 @@ import { hashSecret, verifySecret } from "@/lib/secret-hash";
 import { decideServerFloor } from "@/lib/floor-control";
 import {
   BAN_LIST_LIMIT,
+  CONTROL_LIMIT,
+  type PowerRecord,
   HISTORY_LIMIT,
   type RadioRole,
   type RadioState,
@@ -18,6 +20,13 @@ export type RoomMember = { identity: string; speaking: boolean };
 export type RoomGateway = {
   list(room: string): Promise<RoomMember[]>;
   remove(room: string, identity: string): Promise<"removed" | "missing" | "unavailable">;
+  /** Server-sent data packet (no participant sender), used for the native app's "control" topic. */
+  sendData?(
+    room: string,
+    payload: Uint8Array,
+    topic: string,
+    identities: string[],
+  ): Promise<boolean>;
 };
 
 let gatewayOverride: RoomGateway | null = null;
@@ -95,6 +104,7 @@ export async function runAdminAction(input: {
   }
   if (input.action === "speak") return recordSpeech(input);
   if (input.action === "floor") return takeFloor(input);
+  if (input.action === "control") return readControl(input);
 
   const allowed = await authorizeAdmin({
     pin: input.pin,
@@ -110,6 +120,8 @@ export async function runAdminAction(input: {
       return updateBan(input);
     case "kick":
       return kick(input);
+    case "radio-power":
+      return radioPower(input);
     case "roster":
       return roster(input);
     case "history":
@@ -158,6 +170,65 @@ async function takeFloor(input: Parameters<typeof runAdminAction>[0]) {
     draft.floor = { identity: participant.identity, role: participant.role, at: Date.now() };
   });
   return { status: 200, body: { ok: true, holder: participant.identity } };
+}
+
+/** Latest power command for the caller (by callsign or "*"). Read-only: no KV write. */
+async function readControl(input: Parameters<typeof runAdminAction>[0]) {
+  const participant = await verifyParticipantToken(input.config, input.token);
+  if (!participant) return fail(401, "unauthorized");
+  return {
+    status: 200,
+    body: { ok: true, control: latestControl(input.state, participant.identity) },
+  };
+}
+
+export function latestControl(state: RadioState, identity: string): PowerRecord | null {
+  const mine = state.control?.[identity] ?? null;
+  const all = state.control?.["*"] ?? null;
+  if (mine && all) return mine.at >= all.at ? mine : all;
+  return mine ?? all;
+}
+
+/** Admin: turn the native radio app on/off for one callsign or every device ("*" / empty). */
+async function radioPower(input: Parameters<typeof runAdminAction>[0]) {
+  if (input.enabled === null) return fail(400, "invalid_request");
+  const raw = input.callsign.trim();
+  const target = raw === "" || raw === "*" ? "*" : normalizeCallsign(raw);
+  if (!target) return fail(400, "invalid_callsign");
+  const record: PowerRecord = {
+    power: input.enabled ? "on" : "off",
+    id: `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    at: Date.now(),
+  };
+  await input.repository.update((draft) => {
+    const control: Record<string, PowerRecord> = { ...(draft.control ?? {}) };
+    if (target === "*") {
+      for (const key of Object.keys(control)) delete control[key];
+    }
+    control[target] = record;
+    const keys = Object.keys(control).sort((a, b) => (control[a]?.at ?? 0) - (control[b]?.at ?? 0));
+    while (keys.length > CONTROL_LIMIT) {
+      const oldest = keys.shift();
+      if (oldest) delete control[oldest];
+    }
+    draft.control = control;
+  });
+  const payload = new TextEncoder().encode(
+    JSON.stringify({ t: "power", on: input.enabled, id: record.id, at: record.at }),
+  );
+  let delivered = false;
+  try {
+    delivered =
+      (await input.gateway.sendData?.(
+        input.config.room,
+        payload,
+        "control",
+        target === "*" ? [] : [target],
+      )) ?? false;
+  } catch {
+    delivered = false;
+  }
+  return { status: 200, body: { ok: true, id: record.id, target, power: record.power, delivered } };
 }
 
 async function updateBan(input: Parameters<typeof runAdminAction>[0]) {
@@ -259,6 +330,17 @@ function liveKitGateway(config: EffectiveRadioConfig): RoomGateway {
           ),
         }))
         .sort((left, right) => left.identity.localeCompare(right.identity));
+    },
+    async sendData(room, payload, topic, identities) {
+      try {
+        await client.sendData(room, payload, DataPacket_Kind.RELIABLE, {
+          topic,
+          ...(identities.length > 0 ? { destinationIdentities: identities } : {}),
+        });
+        return true;
+      } catch {
+        return false;
+      }
     },
     async remove(room, identity) {
       try {

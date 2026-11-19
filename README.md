@@ -54,7 +54,7 @@ bun run build
 
 บน Netlify ให้เชื่อม repo แล้วปล่อยให้ใช้คำสั่งใน `netlify.toml` สถานะเซิร์ฟเวอร์ (ค่า LiveKit ที่ไม่ได้ล็อกด้วย env, รหัสที่แฮช, รายชื่อที่ถูกระงับ, ประวัติการพูด, เซสชัน) เก็บใน Netlify Blobs ชื่อ `rescue-radio` ข้อมูล blob ของเว็บที่ออนไลน์อยู่เดิมใช้โครงคนละแบบ จึงต้องตั้งค่าใหม่ผ่าน env หรือหน้า `/setup`
 
-`bun run build` (และ `bun run build:netlify`) ยังใช้ปลั๊กอิน Netlify ตามเดิม ไซต์ทดสอบที่บัญชี Netlifyเต็มเครดิตย้ายไป Cloudflare Workers แล้ว สร้างด้วย `RADIO_HOST=cloudflare` (`bun run build:cloudflare` หรือ `bun run deploy:cloudflare`) ใช้ `@cloudflare/vite-plugin` ค่าคงที่อยู่ใน `wrangler.jsonc` ความลับใส่ด้วย `wrangler secret put` สถานะวิทยุเก็บใน Cloudflare KV ชื่อผูก `RADIO_STATE`
+`bun run build` (และ `bun run build:netlify`) ยังใช้ปลั๊กอิน Netlify ตามเดิม ไซต์ทดสอบที่บัญชี Netlifyเต็มเครดิตย้ายไป Cloudflare Workers แล้ว สร้างด้วย `RADIO_HOST=cloudflare` (`bun run build:cloudflare` หรือ `bun run deploy:cloudflare`) ใช้ `@cloudflare/vite-plugin` ค่าคงที่ของไซต์ทดสอบอยู่ใน `wrangler.jsonc` ส่วนโปรดักชันอยู่คนละไฟล์ที่ `wrangler.prod.jsonc` ขึ้นโปรดักชันด้วย `RADIO_HOST=cloudflare wrangler deploy -c wrangler.prod.jsonc` ความลับใส่ด้วย `wrangler secret put` ห้ามใส่ในไฟล์ สถานะวิทยุเก็บใน Cloudflare KV ชื่อผูก `RADIO_STATE`
 
 ## Environment variables
 
@@ -79,7 +79,7 @@ bun run build
 
 ## English
 
-This is the Tak Bai rescue push-to-talk console. `bun run build` (or `npm run build`) emits the Netlify site: static files in `dist/client` and one server function for `/*`. `RADIO_HOST=cloudflare` (`bun run build:cloudflare` / `bun run deploy:cloudflare`) builds the same app as a Worker with static assets and Cloudflare KV. Do not deploy until the env vars above are set. LiveKit env vars lock `/setup`. Codes are hashed. Session tokens use an httpOnly cookie plus `sessionStorage`, not `localStorage`. `GET` on write-only APIs returns JSON 405.
+This is the Tak Bai rescue push-to-talk console. `bun run build` (or `npm run build`) emits the Netlify site: static files in `dist/client` and one server function for `/*`. `RADIO_HOST=cloudflare` (`bun run build:cloudflare` / `bun run deploy:cloudflare`) builds the same app as a Worker with static assets and Cloudflare KV. The committed `wrangler.jsonc` is the TEST site; production uses `wrangler.prod.jsonc` via `RADIO_HOST=cloudflare wrangler deploy -c wrangler.prod.jsonc`. Do not deploy until the env vars above are set. Secrets stay in `wrangler secret put`, not in these files. LiveKit env vars lock `/setup`. Codes are hashed. Session tokens use an httpOnly cookie plus `sessionStorage`, not `localStorage`. `GET` on write-only APIs returns JSON 405.
 
 ## โครงสร้างโฟลเดอร์หลัก
 

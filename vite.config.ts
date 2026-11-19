@@ -17,7 +17,13 @@ for (const [key, value] of Object.entries(radioEnv)) {
 
 const cloudflareHost = process.env["RADIO_HOST"] === "cloudflare";
 
+// The rescue phones run Chrome 83 (see public/chrome80.js). Lower browser syntax such as
+// `??=` and private class methods so the client bundle still parses there; without this
+// the whole console fails to load (no RX, no PTT) on those phones.
+const legacyBrowserTargets = ["chrome80", "safari13", "firefox78", "edge88"];
+
 export default defineConfig({
+  build: { target: legacyBrowserTargets },
   plugins: [
     ...(cloudflareHost ? [cloudflare({ viteEnvironment: { name: "ssr" } })] : []),
     tanstackStart({ server: { entry: "server" } }),

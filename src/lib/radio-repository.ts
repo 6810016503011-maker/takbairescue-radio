@@ -189,5 +189,6 @@ function normalizeState(value: unknown): RadioState {
     sessions: record.sessions ?? {},
     floor: record.floor ?? null,
     sharedCodeEnabled: record.sharedCodeEnabled !== false,
+    ...(record.control && typeof record.control === "object" ? { control: record.control } : {}),
   };
 }
