@@ -303,12 +303,28 @@
       html:'<div class="'+cls+'">'+pulse+pinFace(id)+'<span>'+escapeHtml(tag)+'</span></div>' });
   }
   let photos = {}, labels = {};
+  function safePhotoUrl(src){
+    if (!src) return "";
+    try {
+      const raw = String(src);
+      let href = raw;
+      if (raw.charAt(0) === "/") {
+        if (raw.indexOf("/api/radio-profile?") !== 0) return "";
+      } else {
+        const u = new URL(raw);
+        if ((u.protocol !== "https:" && u.protocol !== "http:") || u.pathname !== "/api/radio-profile") return "";
+        href = u.href;
+      }
+      if (/[\\'"()\s<>]/.test(href)) return "";
+      return href;
+    } catch(e) { return ""; }
+  }
   function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function nameOf(id){ return (id && labels[id]) || id || ""; }
-  function face(id){ const src = id && photos[id]; return src ? '<img class="face" src="'+escapeHtml(src)+'" alt="">' : ""; }
+  function face(id){ const src = safePhotoUrl(id && photos[id]); return src ? '<img class="face" src="'+escapeHtml(src)+'" alt="">' : ""; }
   function pinFace(id){
-    const src = id && photos[id];
-    return src ? '<i class="has-photo" style="background-image:url(\''+escapeHtml(src)+'\')"></i>' : '<i></i>';
+    const src = safePhotoUrl(id && photos[id]);
+    return src ? '<i class="has-photo" style="background-image:url(&quot;'+src+'&quot;)"></i>' : '<i></i>';
   }
   function fmt(iso){
     try { return new Date(iso).toLocaleTimeString("th-TH", { timeZone:"Asia/Bangkok", hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23" }); }

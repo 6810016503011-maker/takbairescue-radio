@@ -57,13 +57,17 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
         runCatching { post("/api/radio-floor", JSONObject().put("token", liveKitToken).put("identity", identity)) }
     }
 
-    suspend fun reportLinkEvent(event: String) {
-        runCatching { post("/api/health", JSONObject().put("event", event)) }
+    suspend fun reportLinkEvent(event: String, token: String = "") {
+        val body = JSONObject().put("event", event)
+        if (token.isNotEmpty()) body.put("token", token)
+        runCatching { post("/api/health", body) }
     }
 
     suspend fun warmup(url: String) {
         runCatching { get(url.trimEnd('/') + "/health") }
     }
+
+    suspend fun appManifest(): JSONObject? = runCatching { get("$base/app/manifest.json") }.getOrNull()
 
     suspend fun setup(): SetupInfo? = runCatching {
         val o = get("$base/api/radio-setup") ?: return@runCatching null

@@ -94,6 +94,8 @@ data class RadioUiState(
     val useBackup: Boolean = false,
     val linkUp: Boolean = false,
     val announcement: PendingAnnouncement? = null,
+    val updateVersion: String? = null,
+    val updateUrl: String? = null,
 )
 
 /**
@@ -175,6 +177,7 @@ object RadioController : LiveKitEngine.Listener {
         }
         scope.launch { engine.state.collect { e -> mergeEngine(e) } }
         syncVox()
+        startUpdateCheck()
     }
 
     // ---------------------------------------------------------------- login / power
@@ -236,7 +239,7 @@ object RadioController : LiveKitEngine.Listener {
         prefs.session = ""
         powerOff()
         if (s.isNotEmpty()) scope.launch { api().logout(s) }
-        _ui.update { RadioUiState(channel = it.channel) }
+        _ui.update { RadioUiState(channel = it.channel, updateVersion = it.updateVersion, updateUrl = it.updateUrl) }
     }
 
     private fun stopEverything() {
@@ -297,7 +300,7 @@ object RadioController : LiveKitEngine.Listener {
             _ui.update { it.copy(powered = true, reconnectAttempt = 0, statusMessage = if (micGranted()) null else MIC_DENIED) }
         } else if (isMinutesQuotaError(engine.lastConnectError)) {
             prefs.preferBackup = true
-            runCatching { api().reportLinkEvent("minutes_quota") }
+            runCatching { api().reportLinkEvent("minutes_quota", result.token) }
         }
         syncBackupTransport()
         ok || _ui.value.linkUp
@@ -399,6 +402,47 @@ object RadioController : LiveKitEngine.Listener {
                 }
             }
         }
+    }
+
+    private var updateJob: Job? = null
+
+    private fun startUpdateCheck() {
+        if (updateJob?.isActive == true) return
+        updateJob = scope.launch {
+            while (isActive) {
+                runCatching { checkAppUpdate() }
+                delay(12 * 60 * 60 * 1000L)
+            }
+        }
+    }
+
+    private suspend fun checkAppUpdate() {
+        val body = api().appManifest() ?: return
+        val latest = body.optString("latest")
+        val newer = newerApkVersion(latest, th.takbairescue.radio.BuildConfig.VERSION_NAME) ?: return
+        val url = api().base + "/app/" + latest
+        _ui.update { it.copy(updateVersion = newer, updateUrl = url) }
+    }
+
+    fun dismissUpdate() {
+        _ui.update { it.copy(updateVersion = null, updateUrl = null) }
+    }
+
+    /** Compare TAKBAIRESCUEPOC-x.y.z.apk against the running versionName. */
+    internal fun newerApkVersion(latestName: String, current: String): String? {
+        val ver = Regex("""TAKBAIRESCUEPOC-([0-9]+(?:\.[0-9]+)*)\.apk""").find(latestName)?.groupValues?.get(1) ?: return null
+        return if (compareVersions(ver, current) > 0) ver else null
+    }
+
+    private fun compareVersions(a: String, b: String): Int {
+        val left = a.split('.').map { it.toIntOrNull() ?: 0 }
+        val right = b.split('.').map { it.toIntOrNull() ?: 0 }
+        val n = maxOf(left.size, right.size)
+        for (i in 0 until n) {
+            val d = left.getOrElse(i) { 0 } - right.getOrElse(i) { 0 }
+            if (d != 0) return d
+        }
+        return 0
     }
 
     private fun startInbox() {
@@ -828,7 +872,7 @@ object RadioController : LiveKitEngine.Listener {
                 if (engine.isConnected && !preferBackup()) syncBackupTransport()
             } else if (isMinutesQuotaError(engine.lastConnectError)) {
                 prefs.preferBackup = true
-                runCatching { api().reportLinkEvent("minutes_quota") }
+                runCatching { api().reportLinkEvent("minutes_quota", result.token) }
                 if (engine.isConnected) engine.disconnect()
             } else {
                 if (engine.isConnected) engine.disconnect()
