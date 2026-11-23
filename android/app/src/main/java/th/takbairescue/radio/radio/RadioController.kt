@@ -31,6 +31,7 @@ import th.takbairescue.radio.core.PttArbiter
 import th.takbairescue.radio.core.RadioChannel
 import th.takbairescue.radio.core.RadioMember
 import th.takbairescue.radio.core.RadioRole
+import th.takbairescue.radio.core.ToneRules
 import th.takbairescue.radio.core.ReconnectPolicy
 import th.takbairescue.radio.core.ZelloBridgeStatus
 import th.takbairescue.radio.core.loginErrorMessage
@@ -105,7 +106,9 @@ object RadioController : LiveKitEngine.Listener {
         set(v) { field = v; syncZelloPolling(); syncVox() }
     private val heard = LinkedHashSet<String>()
     private var tones: ToneGenerator? = null
-    private var endTone: EndTonePlayer? = null
+    var tonePlayer: TonePlayer? = null
+        private set
+    private var startToneJob: Job? = null
 
     lateinit var ptt: PttArbiter
         private set
@@ -120,7 +123,7 @@ object RadioController : LiveKitEngine.Listener {
         engine = LiveKitEngine(app, scope, { api() }, this)
         engine.noiseSuppression = prefs.noiseSuppression
         engine.setVolume(prefs.volume)
-        endTone = EndTonePlayer(app)
+        tonePlayer = runCatching { TonePlayer(app, prefs) }.getOrNull()
         _ui.update {
             it.copy(channel = runCatching { RadioChannel.valueOf(prefs.channel) }.getOrDefault(RadioChannel.MAIN),
                 wantOn = prefs.wantOn, remoteOff = prefs.remoteOff, vox = prefs.vox)
@@ -321,7 +324,6 @@ object RadioController : LiveKitEngine.Listener {
                 if (!micGranted()) _ui.update { it.copy(statusMessage = MIC_DENIED) }
                 return
             }
-            if (!reason.startsWith("press:screen") && !reason.startsWith("press:vox")) beep(ToneGenerator.TONE_PROP_BEEP)
             val c = current
             val backupUrl = setupBackupUrl
             if (c != null && backupUrl != null) scope.launch {
@@ -335,7 +337,28 @@ object RadioController : LiveKitEngine.Listener {
         } else if (reason.startsWith("release:") && !reason.startsWith("release:screen") && !reason.startsWith("release:vox")) {
             beep(ToneGenerator.TONE_PROP_ACK)
         }
-        if (st.channel == RadioChannel.BACKUP && backup != null) backup?.setHeld(held) else engine.setPtt(held)
+        startToneJob?.cancel(); startToneJob = null
+        if (held && !reason.startsWith("press:vox") && prefs.startTone) {
+            // Start tone: only this phone hears it; the mic stays closed until it ends (max 1 s).
+            val playing = tonePlayer?.play(TonePlayer.Kind.START, ToneRules.START_MAX_WAIT_MS)
+            if (playing != null) {
+                val (stream, waitMs) = playing
+                startToneJob = scope.launch {
+                    try {
+                        delay(waitMs)
+                    } finally {
+                        tonePlayer?.stop(stream)
+                    }
+                    if (ptt.held) routePtt(true)
+                }
+                return
+            }
+        }
+        routePtt(held)
+    }
+
+    private fun routePtt(held: Boolean) {
+        if (_ui.value.channel == RadioChannel.BACKUP && backup != null) backup?.setHeld(held) else engine.setPtt(held)
     }
 
     override fun onFloorDenied(holder: String?) {
@@ -446,7 +469,7 @@ object RadioController : LiveKitEngine.Listener {
     private fun playEndTone(key: String) {
         if (!heard.add(key)) return
         while (heard.size > 200) heard.remove(heard.first())
-        if (prefs.endTone && !_ui.value.transmitting) endTone?.play()
+        if (prefs.endTone && !_ui.value.transmitting) tonePlayer?.play(TonePlayer.Kind.END, ToneRules.MAX_DURATION_MS)
     }
 
     override fun onKicked() {

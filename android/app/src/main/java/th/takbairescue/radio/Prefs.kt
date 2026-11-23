@@ -49,6 +49,21 @@ class Prefs(context: Context) {
         get() = p.getBoolean("endTone", true)
         set(v) = p.edit().putBoolean("endTone", v).apply()
 
+    var startTone: Boolean
+        get() = p.getBoolean("startTone", true)
+        set(v) = p.edit().putBoolean("startTone", v).apply()
+
+    /** kind = "START" / "END" (TonePlayer.Kind.name). */
+    fun toneEnabled(kind: String): Boolean = if (kind == "START") startTone else endTone
+    fun setToneEnabled(kind: String, on: Boolean) { if (kind == "START") startTone = on else endTone = on }
+
+    /** Custom tone file name shown in settings; null = built-in tone. */
+    fun toneFileName(kind: String): String? = p.getString("toneFile_$kind", null)
+    fun toneCustom(kind: String): Boolean = toneFileName(kind) != null
+    fun setToneCustom(kind: String, displayName: String?) {
+        p.edit().apply { if (displayName == null) remove("toneFile_$kind") else putString("toneFile_$kind", displayName) }.apply()
+    }
+
     var volume: Int
         get() = p.getInt("volume", 100)
         set(v) = p.edit().putInt("volume", v.coerceIn(0, 100)).apply()
