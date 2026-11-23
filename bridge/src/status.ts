@@ -15,6 +15,8 @@ export type BridgeSnapshot = {
   livekitSpeaker: string | null;
   uptimeSeconds: number;
   livekitError: string | null;
+  backupClients: number;
+  backupFloor: string | null;
 };
 
 export function createSnapshot(input: {
@@ -27,6 +29,8 @@ export function createSnapshot(input: {
   startedAt: number;
   now?: number;
   livekitError?: string | null;
+  backupClients?: number;
+  backupFloor?: string | null;
 }): BridgeSnapshot {
   const zelloUp = input.zello === "connected" || input.zello === "online";
   const livekitUp = input.livekit === "connected";
@@ -42,6 +46,8 @@ export function createSnapshot(input: {
     livekitSpeaker: input.floor === "livekit" ? input.livekitSpeaker : null,
     uptimeSeconds: Math.max(0, Math.floor(((input.now ?? Date.now()) - input.startedAt) / 1000)),
     livekitError: input.livekitError ?? null,
+    backupClients: input.backupClients ?? 0,
+    backupFloor: input.backupFloor ?? null,
   };
 }
 
