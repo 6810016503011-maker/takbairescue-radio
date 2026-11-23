@@ -2,6 +2,7 @@ import { RoomServiceClient, TokenVerifier, TrackSource } from "livekit-server-sd
 
 import { normalizeCallsign } from "@/lib/radio-access";
 import { secretMatches, type EffectiveRadioConfig } from "@/lib/radio-auth.server";
+import { listProblemReports, storeProblemReport } from "@/lib/radio-diag.server";
 import type { RadioRepository } from "@/lib/radio-repository";
 import { hashSecret, verifySecret } from "@/lib/secret-hash";
 import { decideServerFloor } from "@/lib/floor-control";
@@ -89,6 +90,7 @@ export async function runAdminAction(input: {
   state: RadioState;
   repository: RadioRepository;
   gateway: RoomGateway;
+  report?: unknown;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   if (!input.config.configured && input.action !== "list") {
     if (!input.config.livekitUrl) return fail(503, "not_configured");
@@ -119,6 +121,12 @@ export async function runAdminAction(input: {
     case "list-codes":
     case "share-code":
       return personalCodes(input);
+    case "submit-report": {
+      const saved = await storeProblemReport(input.report);
+      return { status: 200, body: { ok: true, id: saved.id, kept: saved.kept } };
+    }
+    case "list-reports":
+      return { status: 200, body: { ok: true, reports: await listProblemReports() } };
     default:
       return fail(400, "invalid_request");
   }

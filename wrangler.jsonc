@@ -11,6 +11,9 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
+  "triggers": {
+    "crons": ["*/10 * * * *"]
+  },
   "observability": {
     "enabled": true
   },

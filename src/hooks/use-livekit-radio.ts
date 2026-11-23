@@ -293,30 +293,21 @@ export function useLiveKitRadio({
       if (skipLiveKit) {
         applySession(true, "disconnected");
         setCallsign(result.identity);
-        void (async () => {
-          const ok = await connectRoom(connectInput);
-          if (ok) {
-            persistQuotaUntil(null);
-            reportLinkEvent("livekit_ok");
-            preferBackupRef.current = false;
-          }
-        })();
         void primeMicrophone(noiseRef.current).then((micReady) => {
           if (!micReady) setStatusMessage(MIC_DENIED);
         });
+        // Do not probe LiveKit while the shared quota flag is set. The Worker
+        // probe is the only thing that may clear it.
         return false;
       }
       const connected = await connectRoom(connectInput);
       if (!connected) {
         if (isMinutesQuotaError(lastConnectErrorRef.current)) {
-          persistQuotaUntil(Date.now() + 15 * 60 * 1000);
           preferBackupRef.current = true;
           reportLinkEvent("minutes_quota");
         }
         return false;
       }
-      persistQuotaUntil(null);
-      reportLinkEvent("livekit_ok");
       preferBackupRef.current = false;
       const micReady = await primeMicrophone(noiseRef.current);
       if (!micReady) setStatusMessage(MIC_DENIED);
@@ -511,6 +502,7 @@ export function useLiveKitRadio({
   const scheduleReconnect = useCallback(
     (error?: unknown) => {
       if (!wantOnRef.current || closingRef.current) return;
+      if (preferBackupRef.current) return;
       if (roomRef.current && liveKitStateRef.current === "connected") return;
       if (reconnectTimerRef.current != null) return;
       const attempt = reconnectsRef.current;
@@ -545,6 +537,13 @@ export function useLiveKitRadio({
     [applySession, connectResult],
   );
   requestReconnectRef.current = scheduleReconnect;
+
+  useEffect(() => {
+    preferBackupRef.current = preferBackup || readLocalQuotaUntil() > Date.now();
+    if (preferBackupRef.current || !wantOnRef.current || roomRef.current || !resultRef.current) return;
+    // Server cleared the quota flag: start LiveKit beside the working backup (make-before-break).
+    void connectResult(resultRef.current);
+  }, [preferBackup, connectResult]);
 
   useEffect(() => {
     const onOnline = () => {

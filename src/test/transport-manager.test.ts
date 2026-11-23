@@ -55,4 +55,56 @@ describe("transport manager", () => {
       }).transport,
     ).toBeNull();
   });
+
+  it("holds the backup while the quota flag is set even if LiveKit appears connected", () => {
+    const choice = chooseTransport({
+      channel: "main",
+      powered: true,
+      livekitConnected: true,
+      backupAvailable: true,
+      preferBackup: true,
+      livekitStable: true,
+    });
+    expect(choice).toEqual({ transport: "websocket", label: TRANSPORT_BACKUP_LABEL, useBackup: true });
+  });
+
+  it("does not drop the backup until LiveKit has been stable and the dwell has elapsed", () => {
+    const now = 2_000_000;
+    expect(
+      chooseTransport({
+        channel: "main",
+        powered: true,
+        livekitConnected: true,
+        backupAvailable: true,
+        preferBackup: false,
+        livekitStable: false,
+        lastFailoverAt: now - 60_000,
+        now,
+      }).useBackup,
+    ).toBe(true);
+    expect(
+      chooseTransport({
+        channel: "main",
+        powered: true,
+        livekitConnected: true,
+        backupAvailable: true,
+        preferBackup: false,
+        livekitStable: true,
+        lastFailoverAt: now - 60_000,
+        now,
+      }).useBackup,
+    ).toBe(true);
+    expect(
+      chooseTransport({
+        channel: "main",
+        powered: true,
+        livekitConnected: true,
+        backupAvailable: true,
+        preferBackup: false,
+        livekitStable: true,
+        lastFailoverAt: now - 10 * 60 * 1000,
+        now,
+      }).useBackup,
+    ).toBe(false);
+  });
 });

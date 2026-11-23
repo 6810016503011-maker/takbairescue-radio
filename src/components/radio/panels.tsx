@@ -1246,6 +1246,7 @@ export function AdminPanel({ adminToken }: { adminToken: string }) {
   const [history, setHistory] = useState<{ at: string; callsign: string; phase: string }[] | null>(
     null,
   );
+  const [reports, setReports] = useState<{ id: string; at: string; report: unknown }[] | null>(null);
   const [pending, setPending] = useState(false);
 
   async function run(action: string) {
@@ -1264,10 +1265,12 @@ export function AdminPanel({ adminToken }: { adminToken: string }) {
         banned?: string[];
         roster?: { identity: string; speaking: boolean }[];
         history?: { at: string; callsign: string; phase: string }[];
+        reports?: { id: string; at: string; report: unknown }[];
       };
       if (Array.isArray(body.banned)) setBanned(body.banned);
       if (Array.isArray(body.roster)) setRoster(body.roster);
       if (Array.isArray(body.history)) setHistory(body.history);
+      if (Array.isArray(body.reports)) setReports(body.reports);
       setMessage(adminMessage(action, body.ok === true, body.error));
     } catch {
       setMessage("ติดต่อเซิร์ฟเวอร์ไม่สำเร็จ");
@@ -1389,6 +1392,29 @@ export function AdminPanel({ adminToken }: { adminToken: string }) {
           เวลาเป็นเวลากรุงเทพฯ เก็บไว้ 100 รายการล่าสุด
           เครื่องที่ปิดหน้าเว็บกลางคันอาจไม่มีรายการเลิกพูด
         </p>
+      </GlassPanel>
+      <GlassPanel className="p-5 sm:p-6" label="รายงานปัญหาจากแอป">
+        <p className="mb-3 text-sm leading-relaxed text-muted-foreground">
+          เมื่อสมาชิกกด «ส่งรายงานปัญหา» ในแอป (ผู้ดูแลเท่านั้น) เหตุผลที่เครื่องปิดเอง บันทึกข้อผิดพลาด และข้อมูลเครื่องจะมาเก็บที่นี่ ไม่มีรหัสหรือโทเคน
+        </p>
+        <Button type="button" variant="outline" disabled={pending} onClick={() => void run("list-reports")}>
+          ดูรายงานปัญหา
+        </Button>
+        {reports ? (
+          <ul className="mt-4 max-h-80 space-y-3 overflow-y-auto text-sm">
+            {reports.length === 0 ? <li>ยังไม่มีรายงาน</li> : null}
+            {[...reports].reverse().map((item) => (
+              <li key={item.id} className="rounded-xl border border-border/60 p-3">
+                <div className="font-semibold">
+                  {item.id} · {formatBangkok(item.at)}
+                </div>
+                <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all text-xs text-muted-foreground">
+                  {JSON.stringify(item.report, null, 2)}
+                </pre>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </GlassPanel>
       <PersonalCodes
         pin={pin}
@@ -1524,6 +1550,8 @@ function adminMessage(action: string, ok: boolean, error?: string): string {
     if (action === "unban") return "ปลดระงับแล้ว";
     if (action === "roster") return "โหลดคนในห้องแล้ว";
     if (action === "history") return "โหลดประวัติการพูดแล้ว";
+    if (action === "list-reports") return "โหลดรายงานปัญหาแล้ว";
+    if (action === "submit-report") return "บันทึกรายงานแล้ว";
     return "โหลดรายชื่อแล้ว";
   }
   if (error === "unauthorized") return "รหัสผู้ดูแลไม่ถูกต้อง";
