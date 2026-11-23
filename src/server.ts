@@ -7,6 +7,7 @@ import { setRequestPlatformContext } from "./lib/radio-repository";
 import { RadioRoom } from "./lib/radio-room.do";
 import { applySecurityHeaders } from "./lib/security-headers";
 import { isAppDownloadPath, serveAppDownload } from "./lib/app-download";
+import { RadioRoom } from "./lib/radio-room.do";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
