@@ -87,11 +87,11 @@ function persistQuotaUntil(until: number | null): void {
   else localStorage.removeItem(QUOTA_KEY);
 }
 
-function reportLinkEvent(event: "minutes_quota" | "livekit_ok"): void {
+function reportLinkEvent(event: "minutes_quota" | "livekit_ok", token?: string): void {
   void fetch("/api/health", {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ event }),
+    body: JSON.stringify({ event, ...(token ? { token } : {}) }),
   }).catch(() => undefined);
 }
 
@@ -315,7 +315,7 @@ export function useLiveKitRadio({
       if (!connected) {
         if (isMinutesQuotaError(lastConnectErrorRef.current)) {
           preferBackupRef.current = true;
-          reportLinkEvent("minutes_quota");
+          reportLinkEvent("minutes_quota", result.token);
         }
         return false;
       }

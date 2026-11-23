@@ -24,9 +24,11 @@ const WINDOW_MS = 60 * 1000;
 const TEXT_MAX = 500;
 
 let memory: DispatchState = emptyDispatchState();
+let memoryLoaded = false;
 
 export function resetDispatchStateForTests(): void {
   memory = emptyDispatchState();
+  memoryLoaded = false;
 }
 
 export async function handleRadioDispatch(request: Request): Promise<Response> {
@@ -153,8 +155,10 @@ async function upsertPosition(
     at: new Date().toISOString(),
     ...(channel ? { channel } : {}),
   };
+  const prev = state.positions[identity];
   state.positions = { ...state.positions, [identity]: next };
-  await saveState(state);
+  if (shouldPersistPosition(prev, next)) await saveState(state);
+  else memory = state;
 }
 
 async function appendHistory(entry: DispatchHistoryEntry): Promise<void> {
@@ -197,17 +201,42 @@ async function ackAnnouncement(id: string, identity: string) {
 }
 
 async function loadState(): Promise<DispatchState> {
+  if (memoryLoaded) return memory;
   const stored = await readKvJson(DISPATCH_KV_KEY);
   if (stored && typeof stored === "object") {
     memory = normalizeState(stored);
-    return memory;
   }
+  memoryLoaded = true;
   return memory;
 }
 
 async function saveState(state: DispatchState): Promise<void> {
   memory = state;
   await writeKvJson(DISPATCH_KV_KEY, state);
+}
+
+
+export const POSITION_KV_MIN_MS = 15_000;
+export const POSITION_KV_MIN_METERS = 25;
+
+export function shouldPersistPosition(
+  prev: MemberPosition | undefined,
+  next: MemberPosition,
+): boolean {
+  if (!prev) return true;
+  if (positionDistanceMeters(prev, next) >= POSITION_KV_MIN_METERS) return true;
+  const prevAt = Date.parse(prev.at);
+  const nextAt = Date.parse(next.at);
+  if (!Number.isFinite(prevAt) || !Number.isFinite(nextAt)) return true;
+  return nextAt - prevAt >= POSITION_KV_MIN_MS;
+}
+
+function positionDistanceMeters(a: MemberPosition, b: MemberPosition): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sin = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(sin)));
 }
 
 function normalizeState(value: unknown): DispatchState {

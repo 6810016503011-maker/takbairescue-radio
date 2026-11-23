@@ -572,10 +572,30 @@ function markerHtml(name: string, talking: boolean, announce: boolean, priority 
   const cls = ["dispatch-marker", talking ? "is-talking" : "", announce ? "is-announce" : ""].filter(Boolean).join(" ");
   const live = talking ? '<span class="dispatch-marker__pulse"></span><span class="dispatch-marker__radar"></span>' : "";
   const tag = talking ? `${escapeHtml(name)} · กำลังพูด` : escapeHtml(name) + (priority ? " · ด่วน" : "");
-  const dot = photo
-    ? `<span class="dispatch-marker__dot is-photo" style="background-image:url('${escapeHtml(photo)}')"></span>`
+  const safePhoto = safePhotoCssUrl(photo);
+  const dot = safePhoto
+    ? `<span class="dispatch-marker__dot is-photo" style="background-image:url(&quot;${safePhoto}&quot;)"></span>`
     : `<span class="dispatch-marker__dot"></span>`;
   return `<div class="${cls}">${live}${dot}<span class="dispatch-marker__label">${tag}</span></div>`;
+}
+
+
+function safePhotoCssUrl(photo: string | null): string | null {
+  if (!photo) return null;
+  try {
+    if (photo.startsWith("/api/radio-profile?")) {
+      if (/[\\'"()\s<>]/.test(photo)) return null;
+      return photo;
+    }
+    const url = new URL(photo);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.pathname !== "/api/radio-profile") {
+      return null;
+    }
+    if (/[\\'"()\s<>]/.test(url.href)) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
 }
 
 function escapeHtml(value: string): string {

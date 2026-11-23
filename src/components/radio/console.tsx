@@ -68,9 +68,9 @@ type View = "radio" | "channels" | "activity" | "personnel" | "profile" | "setti
 const navigation: { id: Exclude<View, "admin">; label: string; icon: typeof Radio }[] = [
   { id: "radio", label: "วิทยุ", icon: Radio },
   { id: "channels", label: "ช่องสื่อสาร", icon: RadioTower },
-  { id: "activity", label: "บันทึกการสื่อสาร", icon: Activity },
+  { id: "activity", label: "บันทึกการสื่อสาร", shortLabel: "บันทึก", icon: Activity },
   { id: "personnel", label: "กำลังพล", icon: Users },
-  { id: "profile", label: "โปรไฟล์ของฉัน", icon: UserRound },
+  { id: "profile", label: "โปรไฟล์ของฉัน", shortLabel: "โปรไฟล์", icon: UserRound },
   { id: "settings", label: "ตั้งค่าวิทยุ", icon: Settings2 },
 ];
 
@@ -177,7 +177,9 @@ export function RadioConsole() {
   });
 
   useEffect(() => {
-    setNightMode(readNight());
+    const night = readNight();
+    setNightMode(night);
+    applyNightClass(night);
     setVox(parseVoxSettings(localStorage.getItem(VOX_KEY)));
     setEndTone(readToneSettings("end"));
     setStartTone(readToneSettings("start"));
@@ -328,6 +330,7 @@ export function RadioConsole() {
 
   function toggleNight(next: boolean) {
     setNightMode(next);
+    applyNightClass(next);
     localStorage.setItem(NIGHT_KEY, next ? "true" : "false");
   }
   function updateVox(next: VoxSettings) {
@@ -869,9 +872,16 @@ function NavButton({
       }
     >
       <Icon className={compact ? "size-5" : "size-[18px]"} aria-hidden="true" />
-      <span className={compact ? "max-w-full truncate" : ""}>{item.label}</span>
+      <span className={compact ? "max-w-full truncate" : ""}>{compact && "shortLabel" in item && item.shortLabel ? item.shortLabel : item.label}</span>
     </Button>
   );
+}
+
+
+function applyNightClass(night: boolean): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.classList.toggle("radio-night", night);
+  document.documentElement.classList.toggle("dark", night);
 }
 
 function readNight(): boolean {

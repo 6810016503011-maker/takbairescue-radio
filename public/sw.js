@@ -20,10 +20,9 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = new URL(
+  const target = sameOriginUrl(
     event.notification.data && event.notification.data.url ? event.notification.data.url : "/",
-    self.location.origin,
-  ).href;
+  );
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       for (const client of windows) {
@@ -35,3 +34,13 @@ self.addEventListener("notificationclick", (event) => {
     }),
   );
 });
+
+function sameOriginUrl(value) {
+  try {
+    const target = new URL(value || "/", self.location.origin);
+    if (target.origin !== self.location.origin) return self.location.origin + "/";
+    return target.href;
+  } catch {
+    return self.location.origin + "/";
+  }
+}

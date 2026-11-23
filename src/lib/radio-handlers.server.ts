@@ -21,7 +21,6 @@ import {
 import { getRadioRepository, radioKvHealth } from "@/lib/radio-repository";
 import { SESSION_TTL_MS } from "@/lib/radio-types";
 import {
-  probeLiveKitFromServer,
   publicLinkView,
   readLinkStatus,
   reportMinutesQuota,
@@ -34,6 +33,29 @@ const SETUP_LIMIT = 10;
 const ADMIN_LIMIT = 10;
 const WINDOW_MS = 15 * 60 * 1000;
 
+
+async function authorizedParticipant(token: string): Promise<boolean> {
+  if (!token) return false;
+  try {
+    const state = await getRadioRepository().read();
+    const config = resolveEffectiveConfig(state);
+    return Boolean(await verifyParticipantToken(config, token));
+  } catch (error) {
+    console.error("health auth failed", error);
+    return false;
+  }
+}
+
+function bearerToken(request: Request): string {
+  const header = request.headers.get("authorization") ?? "";
+  if (header.toLowerCase().startsWith("bearer ")) return header.slice(7).trim();
+  try {
+    return new URL(request.url).searchParams.get("token") ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export function rejectMethod(allow: string): Response {
   return methodNotAllowed(allow);
 }
@@ -44,17 +66,17 @@ export async function handleRadioHealth(request: Request): Promise<Response> {
     if (!isResponse(payload)) {
       const record = asRecord(payload);
       const event = record ? stringField(record, "event") : "";
-      if (event === "minutes_quota") await reportMinutesQuota();
+      // livekit_ok is never accepted from clients — only the scheduled Worker probe may clear the flag.
       if (event === "probe_livekit") {
-        try {
-          const state = await getRadioRepository().read();
-          const config = resolveEffectiveConfig(state);
-          await probeLiveKitFromServer(config);
-        } catch (error) {
-          console.error("livekit probe failed", error);
-        }
+        return jsonResponse({ ok: false, error: "forbidden" }, 403);
       }
-      // livekit_ok is no longer accepted from clients — only the server probe may clear the flag.
+      if (event === "minutes_quota") {
+        const token = (record ? stringField(record, "token") : "") || bearerToken(request);
+        if (!(await authorizedParticipant(token))) {
+          return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+        }
+        await reportMinutesQuota();
+      }
     }
   }
   let configured = false;
