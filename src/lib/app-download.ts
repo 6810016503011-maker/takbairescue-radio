@@ -1,3 +1,4 @@
+import { parseAppUpdateInfo } from "@/lib/app-update-info.server";
 // Native Android APK download, served from Workers KV in <=20 MiB chunks (KV values cap at 25 MiB,
 // Worker assets cap at 25 MiB and R2 is not enabled on the account). Uploaded out of band with
 // `wrangler kv key put`; the web console never calls this.
@@ -16,7 +17,7 @@ type KvStreamLike = {
 };
 
 type AppFile = { size: number; sha256: string; chunks: number };
-type AppManifest = { latest: string; files: Record<string, AppFile> };
+type AppManifest = { latest: string; files: Record<string, AppFile>; latestVersionCode?: number; latestVersion?: string; mandatory?: boolean };
 
 export function isAppDownloadPath(pathname: string): boolean {
   const trimmed = pathname.replace(/\/+$/, "") || "/";
@@ -40,7 +41,7 @@ export async function serveAppDownload(
   const manifest = parseManifest(await kv.get("app:manifest", "json"));
   const pathname = new URL(request.url).pathname;
   const trimmed = pathname.replace(/\/+$/, "") || "/";
-  if (trimmed === "/app/manifest.json") return serveManifestJson(manifest);
+  if (trimmed === "/app/manifest.json") return serveManifestJson(manifest, request);
   if (trimmed === "/app") return serveAppIndex(manifest);
   const requested = pathname.slice(APP_PATH_PREFIX.length);
   const name = requested === APP_LATEST_NAME ? manifest?.latest : requested;
@@ -79,16 +80,30 @@ export async function serveAppDownload(
 }
 
 
-function serveManifestJson(manifest: AppManifest | null): Response {
+function serveManifestJson(manifest: AppManifest | null, request?: Request): Response {
   if (!manifest) return new Response("not found", { status: 404 });
   const files: Record<string, { size: number; sha256: string }> = {};
   for (const [name, file] of Object.entries(manifest.files)) {
     files[name] = { size: file.size, sha256: file.sha256 };
   }
-  return new Response(JSON.stringify({ latest: manifest.latest, files }), {
-    status: 200,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-cache" },
+  const update = parseAppUpdateInfo(manifest);
+  const body = JSON.stringify({
+    latest: manifest.latest,
+    files,
+    latestVersion: update.latestVersion,
+    latestVersionCode: update.latestVersionCode,
+    mandatory: update.mandatory,
   });
+  const headers = new Headers({
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-cache",
+    etag: update.etag,
+  });
+  const inm = request?.headers.get("If-None-Match");
+  if (inm && inm.split(",").map((part) => part.trim()).includes(update.etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(body, { status: 200, headers });
 }
 
 function serveAppIndex(manifest: AppManifest | null): Response {
