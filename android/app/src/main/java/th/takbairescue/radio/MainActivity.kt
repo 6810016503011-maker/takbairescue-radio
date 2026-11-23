@@ -49,6 +49,14 @@ class MainActivity : ComponentActivity() {
 
     private fun afterIntro() {
         if (!RadioController.prefs.readinessSeen) requestCorePermissions {}
+        resumeRadioIfNeeded()
+    }
+
+    private fun resumeRadioIfNeeded() {
+        if (RadioController.prefs.session.isEmpty() || !RadioController.prefs.wantOn) return
+        RadioService.start(this)
+        val s = RadioController.ui.value
+        if (!s.linkUp && !s.pending) RadioController.powerOn(fromUser = false)
     }
 
     /**
@@ -90,6 +98,7 @@ class MainActivity : ComponentActivity() {
         // Re-promote the service with the microphone type now that we are in the foreground
         // (after a boot / sticky restart it was listen-only).
         if (RadioService.running && !RadioService.micActive) RadioService.start(this)
+        resumeRadioIfNeeded()
     }
 
     override fun onPause() {

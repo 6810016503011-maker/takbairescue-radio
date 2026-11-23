@@ -37,6 +37,7 @@ import th.takbairescue.radio.core.chooseTransport
 import th.takbairescue.radio.core.ZelloBridgeStatus
 import th.takbairescue.radio.core.connectErrorMessage
 import th.takbairescue.radio.core.disconnectErrorMessage
+import th.takbairescue.radio.core.isFatalAuthError
 import th.takbairescue.radio.core.isMinutesQuotaError
 import th.takbairescue.radio.core.loginErrorMessage
 import th.takbairescue.radio.core.MINUTES_QUOTA_MESSAGE
@@ -157,7 +158,7 @@ object RadioController : LiveKitEngine.Listener {
                     _ui.update { it.copy(wantOn = true, remoteOff = false) }
                     RadioService.start(app)
                     val ok = connectWith(r.value)
-                    _ui.update { it.copy(pending = false, loginError = if (ok) null else connectErrorMessage(engine.lastConnectError),
+                    _ui.update { it.copy(pending = false, loginError = null,
                         statusMessage = if (ok) it.statusMessage else connectErrorMessage(engine.lastConnectError)) }
                     if (!ok) scheduleReconnect()
                 }
@@ -215,8 +216,16 @@ object RadioController : LiveKitEngine.Listener {
         return when (val r = api().restore(prefs.session)) {
             is ApiResult.Ok -> { r.value.session?.let { prefs.session = it }; connectWith(r.value) }
             is ApiResult.Err -> {
-                if (r.error == "banned" || r.error == "invalid_request" || r.status == 401) {
+                if (isFatalAuthError(r.error)) {
                     sessionInvalid(if (r.error == "banned") loginErrorMessage("banned") else "ล็อกอินหมดอายุ กรุณาเข้าสู่ระบบใหม่")
+                } else {
+                    _ui.update {
+                        it.copy(
+                            wantOn = true,
+                            connection = ConnectionState.RECONNECTING,
+                            statusMessage = connectErrorMessage(r.error),
+                        )
+                    }
                 }
                 false
             }
@@ -226,23 +235,52 @@ object RadioController : LiveKitEngine.Listener {
     private suspend fun connectWith(result: TokenResult): Boolean = connectMutex.withLock {
         if (!prefs.wantOn || prefs.remoteOff) return false
         current = result
-        _ui.update { it.copy(callsign = result.identity, role = result.role, admin = result.admin) }
+        _ui.update {
+            it.copy(
+                callsign = result.identity, role = result.role, admin = result.admin,
+                powered = true, wantOn = true,
+            )
+        }
         loadSetup()
-        val ok = engine.connect(result)
+        startSessionRefresh()
+        startTick()
+        checkControl()
+        syncBackupTransport()
+        val skipLiveKit = prefs.minutesQuotaUntil > System.currentTimeMillis()
+        val ok = if (skipLiveKit) false else engine.connect(result)
         if (ok) {
+            prefs.minutesQuotaUntil = 0L
+            runCatching { api().reportLinkEvent("livekit_ok") }
             _ui.update { it.copy(powered = true, reconnectAttempt = 0, statusMessage = if (micGranted()) null else MIC_DENIED) }
-            startSessionRefresh()
-            startTick()
-            checkControl()
+        } else if (isMinutesQuotaError(engine.lastConnectError)) {
+            if (prefs.minutesQuotaUntil < System.currentTimeMillis()) {
+                prefs.minutesQuotaUntil = System.currentTimeMillis() + 15 * 60 * 1000L
+            }
+            runCatching { api().reportLinkEvent("minutes_quota") }
         }
         syncBackupTransport()
-        ok
+        ok || _ui.value.linkUp
     }
 
     private suspend fun loadSetup() {
-        val s = api().setup() ?: return
-        setupBackupUrl = s.backupUrl; setupZelloUrl = s.zelloUrl
-        _ui.update { it.copy(backupEnabled = s.backupUrl != null, zelloEnabled = s.zelloUrl != null) }
+        val s = api().setup()
+        if (s != null) {
+            if (!s.backupUrl.isNullOrBlank()) prefs.lastBackupUrl = s.backupUrl
+            setupBackupUrl = s.backupUrl ?: prefs.lastBackupUrl.ifEmpty { null }
+            setupZelloUrl = s.zelloUrl
+            if (s.minutesQuota || s.preferBackup) {
+                val until = if (s.quotaUntil > 0L) s.quotaUntil else System.currentTimeMillis() + 15 * 60 * 1000L
+                if (until > prefs.minutesQuotaUntil) prefs.minutesQuotaUntil = until
+            }
+            _ui.update { it.copy(backupEnabled = setupBackupUrl != null, zelloEnabled = s.zelloUrl != null) }
+        } else if (prefs.lastBackupUrl.isNotEmpty()) {
+            setupBackupUrl = prefs.lastBackupUrl
+            _ui.update { it.copy(backupEnabled = true) }
+        }
+        val warmup = setupZelloUrl ?: setupBackupUrl
+            ?.replace(Regex("^wss:"), "https:")
+            ?.replace(Regex("^ws:"), "http:")
+        if (!warmup.isNullOrBlank()) runCatching { api().warmup(warmup) }
         syncZelloPolling()
     }
 
@@ -262,20 +300,23 @@ object RadioController : LiveKitEngine.Listener {
         reconnectJob = scope.launch {
             var attempt = _ui.value.reconnectAttempt
             while (isActive && prefs.wantOn && !prefs.remoteOff && !engine.isConnected) {
-                val quota = isMinutesQuotaError(engine.lastConnectError)
-                if (!immediate || attempt > 0) delay(ReconnectPolicy.delayFor(attempt, quota))
+                val quota = isMinutesQuotaError(engine.lastConnectError) || prefs.minutesQuotaUntil > System.currentTimeMillis()
+                val alreadyUp = _ui.value.linkUp
+                if (!immediate || attempt > 0 || alreadyUp) delay(ReconnectPolicy.delayFor(attempt, quota))
                 attempt += 1
-                _ui.update {
-                    it.copy(
-                        reconnectAttempt = attempt,
-                        connection = ConnectionState.RECONNECTING,
-                        statusMessage = if (quota) MINUTES_QUOTA_MESSAGE else RECONNECTING_MESSAGE,
-                        loginError = if (quota) MINUTES_QUOTA_MESSAGE else it.loginError,
-                    )
+                if (!alreadyUp) {
+                    _ui.update {
+                        it.copy(
+                            reconnectAttempt = attempt,
+                            connection = ConnectionState.RECONNECTING,
+                            statusMessage = if (quota) MINUTES_QUOTA_MESSAGE else RECONNECTING_MESSAGE,
+                        )
+                    }
                 }
                 if (restoreAndConnect()) {
-                    _ui.update { it.copy(loginError = null, statusMessage = if (micGranted()) null else MIC_DENIED) }
-                    break
+                    val mic = if (micGranted()) null else MIC_DENIED
+                    _ui.update { it.copy(statusMessage = if (engine.isConnected) mic else it.statusMessage) }
+                    if (engine.isConnected) break
                 }
             }
         }
@@ -299,7 +340,7 @@ object RadioController : LiveKitEngine.Listener {
                 val s = prefs.session.ifEmpty { break }
                 when (val r = api().restore(s)) {
                     is ApiResult.Ok -> { r.value.session?.let { prefs.session = it }; current = r.value }
-                    is ApiResult.Err -> if (r.error == "banned") sessionInvalid(loginErrorMessage("banned"))
+                    is ApiResult.Err -> if (isFatalAuthError(r.error)) sessionInvalid(if (r.error == "banned") loginErrorMessage("banned") else "ล็อกอินหมดอายุ กรุณาเข้าสู่ระบบใหม่")
                 }
             }
         }
@@ -450,8 +491,9 @@ object RadioController : LiveKitEngine.Listener {
             else -> ConnectionState.OFFLINE
         }
         _ui.update {
+            val keepPower = engine.isConnected || (prefs.wantOn && !prefs.remoteOff && current != null)
             recompute(it.copy(connection = connection, members = e.members, activeSpeaker = e.activeSpeaker,
-                rx = e.rx, tx = e.tx, powered = engine.isConnected))
+                rx = e.rx, tx = e.tx, powered = keepPower))
         }
     }
 
@@ -482,12 +524,23 @@ object RadioController : LiveKitEngine.Listener {
         }
         val onBackup = choice.useBackup && b != null
         val transmitting = if (onBackup) b!!.status == BackupStatus.TRANSMITTING else transmittingMainCache
+        val backupMembers = b?.members?.map { m -> m.copy(isLocal = m.identity == current?.identity) } ?: emptyList()
+        val backupSpeaker = backupMembers.firstOrNull { it.status == th.takbairescue.radio.core.MemberStatus.TALKING }?.identity
+        val connectedState = when {
+            engine.isConnected -> ConnectionState.CONNECTED
+            backupReady && choice.useBackup -> ConnectionState.CONNECTED
+            else -> s.connection
+        }
         return s.copy(
             busyMessage = busy, pttEnabled = pttEnabled, transmitting = transmitting,
             rx = if (onBackup) b!!.rx else s.rx, tx = if (onBackup) b!!.tx else if (transmitting) s.tx else 0.0,
             transportLabel = choice.label,
             useBackup = choice.useBackup,
             linkUp = if (choice.useBackup) backupReady else engine.isConnected,
+            members = if (choice.useBackup) backupMembers else s.members,
+            activeSpeaker = if (choice.useBackup) backupSpeaker else s.activeSpeaker,
+            connection = connectedState,
+            powered = s.powered || engine.isConnected || (choice.useBackup && backupReady),
         )
     }
 
@@ -526,7 +579,6 @@ object RadioController : LiveKitEngine.Listener {
     override fun onLinkLost() {
         scope.launch {
             ptt.releaseAll("link-lost")
-            stopBackup()
             _ui.update {
                 it.copy(
                     powered = false,
