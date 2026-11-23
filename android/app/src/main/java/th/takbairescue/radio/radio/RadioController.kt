@@ -477,7 +477,7 @@ object RadioController : LiveKitEngine.Listener {
     fun offerProfileUpdate(payload: JSONObject) {
         val identity = payload.optString("identity")
         if (identity.isEmpty()) return
-        if (identity == current?.identity && payload.optInt("photoVersion", -1) < (ProfileStore.get(identity)?.photoVersion ?: 0)) return
+        // applyUpdate keeps the higher photoVersion so a stale isolate cannot roll a peer back.
         ProfileStore.applyUpdate(payload)
     }
 
