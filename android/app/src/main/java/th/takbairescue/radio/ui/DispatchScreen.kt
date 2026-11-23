@@ -1,6 +1,10 @@
 package th.takbairescue.radio.ui
 
 import android.annotation.SuppressLint
+import th.takbairescue.radio.CrashLog
+import android.webkit.WebChromeClient
+import android.webkit.ConsoleMessage
+import android.util.Log
 import android.graphics.Color
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -28,7 +32,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val DISPATCH_UA =
-    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36 TAKBAIRESCUEPOC/1.0.12"
+    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36 TAKBAIRESCUEPOC/1.0.13"
 private const val TILE_REFERER = "https://takbairescue-radio.takbairescue.workers.dev/"
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -48,6 +52,7 @@ fun DispatchScreen(modifier: Modifier = Modifier.fillMaxSize()) {
         talkStart = if (talker != null) System.currentTimeMillis() else 0L
     }
     fun pushChrome(web: WebView, height: Int = mapHeightPx) {
+        web.setBackgroundColor(if (night) Color.parseColor("#091121") else Color.parseColor("#F4F7FB"))
         if (height > 0) {
             web.evaluateJavascript("if (window.setMapHeight) setMapHeight($height);", null)
         }
@@ -83,14 +88,14 @@ fun DispatchScreen(modifier: Modifier = Modifier.fillMaxSize()) {
                 if (availableCss <= 0f) return@onSizeChanged
                 val computed = (availableCss * 0.52f).roundToInt()
                     .coerceIn(240, max(240, (availableCss * 0.60f).roundToInt()))
-                if (computed != mapHeightPx) {
+                if (kotlin.math.abs(computed - mapHeightPx) > 2) {
                     mapHeightPx = computed
                     webRef?.post { if (ready) pushChrome(webRef!!, computed) }
                 }
             },
         factory = { ctx ->
             WebView(ctx).apply {
-                setBackgroundColor(Color.TRANSPARENT)
+                setBackgroundColor(Color.parseColor("#091121"))
                 setLayerType(View.LAYER_TYPE_HARDWARE, null)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
@@ -113,7 +118,26 @@ fun DispatchScreen(modifier: Modifier = Modifier.fillMaxSize()) {
                             lng.toDoubleOrNull(),
                         )
                     }
+
+                    @JavascriptInterface
+                    fun log(level: String, message: String) {
+                        val line = level + " " + message
+                        Log.w("DispatchWeb", line)
+                        if (level == "error" || level == "warn") {
+                            CrashLog.note("dispatch-js", line)
+                        }
+                    }
                 }, "Android")
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                        val line = msg.sourceId() + ":" + msg.lineNumber() + " " + msg.message()
+                        Log.w("DispatchWeb", msg.messageLevel().name + " " + line)
+                        if (msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                            CrashLog.note("dispatch-console", line)
+                        }
+                        return true
+                    }
+                }
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         ready = true
