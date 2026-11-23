@@ -14,6 +14,7 @@ export type BridgeSnapshot = {
   floor: "idle" | "livekit" | "zello";
   livekitSpeaker: string | null;
   uptimeSeconds: number;
+  livekitError: string | null;
 };
 
 export function createSnapshot(input: {
@@ -25,6 +26,7 @@ export function createSnapshot(input: {
   livekitSpeaker: string | null;
   startedAt: number;
   now?: number;
+  livekitError?: string | null;
 }): BridgeSnapshot {
   const zelloUp = input.zello === "connected" || input.zello === "online";
   const livekitUp = input.livekit === "connected";
@@ -39,6 +41,7 @@ export function createSnapshot(input: {
     floor: input.floor,
     livekitSpeaker: input.floor === "livekit" ? input.livekitSpeaker : null,
     uptimeSeconds: Math.max(0, Math.floor(((input.now ?? Date.now()) - input.startedAt) / 1000)),
+    livekitError: input.livekitError ?? null,
   };
 }
 
@@ -70,13 +73,17 @@ export function startStatusServer(
       void handleDebugTone(request, response, hooks);
       return;
     }
-    if (request.method !== "GET" || (url.pathname !== "/health" && url.pathname !== "/status" && url.pathname !== "/healthz")) {
+    const path = url.pathname;
+    if (request.method !== "GET" || (path !== "/health" && path !== "/status" && path !== "/healthz" && path !== "/ready")) {
       writeCors(response, 404);
       response.end(JSON.stringify({ ok: false, error: "not_found" }));
       return;
     }
     const body = snapshot();
-    writeCors(response, body.ok || url.pathname === "/status" ? 200 : 503);
+    // /health and /healthz are liveness: the process can serve HTTP even if LiveKit
+    // is over quota. Returning 503 here made Docker/Render stop routing and hid /health.
+    const liveness = path === "/health" || path === "/healthz" || path === "/status";
+    writeCors(response, liveness || body.ok ? 200 : 503);
     response.end(JSON.stringify(body));
   });
   server.listen(port, "0.0.0.0");

@@ -51,6 +51,19 @@ export function getRadioRepository(): RadioRepository {
 let processRepository: RadioRepository | null = null;
 let requestBlobsContext: unknown = null;
 let warnedEphemeral = false;
+let memoryState: RadioState | null = null;
+let lastKvWriteError: string | null = null;
+let lastKvReadError: string | null = null;
+
+export function radioKvHealth(): { writeError: string | null; readError: string | null } {
+  return { writeError: lastKvWriteError, readError: lastKvReadError };
+}
+
+function classifyKvError(error: unknown): string {
+  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  if (/429|limit|quota|exceed/i.test(text)) return "quota";
+  return "unavailable";
+}
 
 export function setRequestPlatformContext(context: unknown): void {
   requestBlobsContext = context;
@@ -89,8 +102,18 @@ const STORE_NAME = "rescue-radio";
 async function readPersistentState(): Promise<RadioState> {
   const kv = kvNamespaceFromContext(requestBlobsContext);
   if (kv) {
-    const value = await kv.get(STATE_KEY, "json");
-    return normalizeState(value);
+    try {
+      const value = await kv.get(STATE_KEY, "json");
+      const state = normalizeState(value);
+      memoryState = structuredClone(state);
+      lastKvReadError = null;
+      return state;
+    } catch (error) {
+      lastKvReadError = classifyKvError(error);
+      console.error("RADIO_STATE read failed", lastKvReadError);
+      if (memoryState) return structuredClone(memoryState);
+      return emptyRadioState();
+    }
   }
   const store = await openBlobStore();
   if (!store) return readFileState();
@@ -101,7 +124,14 @@ async function readPersistentState(): Promise<RadioState> {
 async function writePersistentState(state: RadioState): Promise<void> {
   const kv = kvNamespaceFromContext(requestBlobsContext);
   if (kv) {
-    await kv.put(STATE_KEY, JSON.stringify(state));
+    memoryState = structuredClone(state);
+    try {
+      await kv.put(STATE_KEY, JSON.stringify(state));
+      lastKvWriteError = null;
+    } catch (error) {
+      lastKvWriteError = classifyKvError(error);
+      console.error("RADIO_STATE write failed", lastKvWriteError);
+    }
     return;
   }
   const store = await openBlobStore();
