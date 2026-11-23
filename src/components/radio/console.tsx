@@ -19,13 +19,18 @@ import { backupStatusLabel, useBackupChannel } from "@/hooks/use-backup-channel"
 import { useLiveKitRadio } from "@/hooks/use-livekit-radio";
 import { useAudioLevels } from "@/hooks/use-audio-levels";
 import { useHardwarePtt } from "@/hooks/use-hardware-ptt";
+import { createPttGate } from "@/lib/ptt-gate";
 import {
+  START_TONE_MAX_WAIT_MS,
+  defaultToneSettings,
   playEndTone,
-  primeEndTone,
-  readEndToneSettings,
-  writeEndToneSettings,
-  type EndToneSettings,
-} from "@/lib/end-tone";
+  playStartTone,
+  primeTones,
+  readToneSettings,
+  writeToneSettings,
+  type ToneKind,
+  type ToneSettings,
+} from "@/lib/ptt-tones";
 import {
   emptyZelloStatus,
   parseZelloStatus,
@@ -86,7 +91,8 @@ export function RadioConsole() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [volume, setVolume] = useState(72);
   const [noiseSuppression, setNoiseSuppression] = useState(true);
-  const [endTone, setEndTone] = useState<EndToneSettings>({ enabled: true, choice: "default" });
+  const [endTone, setEndTone] = useState<ToneSettings>(defaultToneSettings);
+  const [startTone, setStartTone] = useState<ToneSettings>(defaultToneSettings);
   const [vox, setVox] = useState<VoxSettings>(DEFAULT_VOX);
   const [kickedNotice, setKickedNotice] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -98,6 +104,8 @@ export function RadioConsole() {
   const [zello, setZello] = useState<ZelloBridgeStatus>(emptyZelloStatus());
   const endToneRef = useRef(endTone);
   endToneRef.current = endTone;
+  const startToneRef = useRef(startTone);
+  startToneRef.current = startTone;
   const heardRef = useRef(new Set<string>());
   const radioCallsign = useRef<string | null>(null);
 
@@ -132,14 +140,15 @@ export function RadioConsole() {
   useEffect(() => {
     setNightMode(readNight());
     setVox(parseVoxSettings(localStorage.getItem(VOX_KEY)));
-    setEndTone(readEndToneSettings());
+    setEndTone(readToneSettings("end"));
+    setStartTone(readToneSettings("start"));
     if ("serviceWorker" in navigator)
       void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     const ios = /iPad|iPhone|iPod/u.test(navigator.userAgent);
     if (ios) setIosNote(IOS_NOTE);
   }, []);
 
-  const { isAdmin, setVox: applyVox, powered, connection, restoreSession, setPttHeld } = radio;
+  const { isAdmin, setVox: applyVox, powered, connection, restoreSession } = radio;
 
   useEffect(() => {
     if (!isAdmin && view === "admin") setView("radio");
@@ -226,13 +235,10 @@ export function RadioConsole() {
   }, []);
 
   const { transmitting, activeSpeaker } = radio;
-  const { setHeld: setBackupHeld, status: backupLinkStatus, transmitting: backupSending } = backup;
+  const { status: backupLinkStatus, transmitting: backupSending } = backup;
   useEffect(() => {
     const shell = window.RadioShell;
-    window.__radioShellPtt = (held) => {
-      if (channel === "backup" && backupUrl) setBackupHeld(held);
-      else setPttHeld(held);
-    };
+    window.__radioShellPtt = (held) => pttGateRef.current?.setHeld(held);
     if (!shell) return;
     if (!powered) {
       shell.setPowered(false);
@@ -248,17 +254,7 @@ export function RadioConsole() {
     const hearing =
       channel === "backup" ? backupLinkStatus === "receiving" : Boolean(activeSpeaker);
     shell.setStatus(sending ? "กำลังส่งเสียง" : hearing ? "กำลังรับเสียง" : "สแตนด์บาย");
-  }, [
-    activeSpeaker,
-    backupLinkStatus,
-    backupSending,
-    backupUrl,
-    channel,
-    powered,
-    setBackupHeld,
-    setPttHeld,
-    transmitting,
-  ]);
+  }, [activeSpeaker, backupLinkStatus, backupSending, backupUrl, channel, powered, transmitting]);
 
   function toggleNight(next: boolean) {
     setNightMode(next);
@@ -271,10 +267,11 @@ export function RadioConsole() {
   function selectChannel(next: RadioChannel) {
     if (next === "backup" && !backupUrl) return;
     if (next === "zello" && !zelloUrl) return;
+    pttGateRef.current?.reset();
     if (next !== "backup") backup.setHeld(false);
     if (next === "backup") {
       radio.setPttHeld(false);
-      primeEndTone();
+      primeTones();
       backup.prime();
     }
     if (next === "zello") radio.setPttHeld(false);
@@ -312,19 +309,46 @@ export function RadioConsole() {
         : radio.pttEnabled;
   const sending = channel === "backup" ? backup.transmitting : radio.transmitting;
 
-  // Same handler for the on-screen PTT button and the hardware PTT key.
-  const handlePttHeld = (held: boolean) => {
-    if (held) {
-      notifyTalk({
-        workerUrl: backupUrl ?? "",
-        liveKitToken: radio.sessionToken,
-        channel:
-          channel === "backup" ? "ช่องสื่อสารสำรอง" : channel === "zello" ? "Zello" : "ช่องหลัก",
-      });
-    }
+  // Every PTT source (screen button, hardware key, Android shell) goes through one gate:
+  // press -> start tone (max 1 s, only this device hears it, mic still closed) -> open TX;
+  // release -> close TX at once. Listeners play the end tone when our EOT arrives.
+  const routePttRef = useRef<(held: boolean) => void>(() => undefined);
+  routePttRef.current = (held: boolean) => {
     if (channel === "backup" && backupUrl) backup.setHeld(held);
     else radio.setPttHeld(held);
   };
+  const notifyPressRef = useRef<() => void>(() => undefined);
+  notifyPressRef.current = () => {
+    notifyTalk({
+      workerUrl: backupUrl ?? "",
+      liveKitToken: radio.sessionToken,
+      channel:
+        channel === "backup" ? "ช่องสื่อสารสำรอง" : channel === "zello" ? "Zello" : "ช่องหลัก",
+    });
+  };
+  const pttGateRef = useRef<ReturnType<typeof createPttGate> | null>(null);
+  pttGateRef.current ??= createPttGate({
+    maxWaitMs: START_TONE_MAX_WAIT_MS,
+    playStart: () => {
+      primeTones();
+      return playStartTone(startToneRef.current);
+    },
+    route: (held) => {
+      try {
+        routePttRef.current(held);
+      } catch (error) {
+        console.error(error);
+      }
+    },
+    onPress: () => {
+      try {
+        notifyPressRef.current();
+      } catch (error) {
+        console.error(error);
+      }
+    },
+  });
+  const handlePttHeld = (held: boolean) => pttGateRef.current?.setHeld(held);
   const hardwarePtt = useHardwarePtt({
     onHeld: handlePttHeld,
     canPress: panelPtt && radio.canTransmit,
@@ -555,10 +579,12 @@ export function RadioConsole() {
                 onLogin={togglePower}
                 isAdmin={radio.isAdmin}
                 onAdmin={() => setView("admin")}
+                startTone={startTone}
                 endTone={endTone}
-                onEndToneChange={(next) => {
-                  setEndTone(next);
-                  writeEndToneSettings(next);
+                onToneChange={(kind: ToneKind, next: ToneSettings) => {
+                  if (kind === "start") setStartTone(next);
+                  else setEndTone(next);
+                  writeToneSettings(kind, next);
                 }}
                 vox={vox}
                 onVoxChange={updateVox}
