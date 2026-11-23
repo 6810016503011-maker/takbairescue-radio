@@ -15,6 +15,8 @@ import { Route as ApiBackupTicketRouteImport } from './routes/api/backup-ticket'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiRadioAdminRouteImport } from './routes/api/radio-admin'
 import { Route as ApiRadioFloorRouteImport } from './routes/api/radio-floor'
+import { Route as ApiRadioDispatchRouteImport } from './routes/api/radio-dispatch'
+import { Route as ApiRadioProfileRouteImport } from './routes/api/radio-profile'
 import { Route as ApiRadioSessionRouteImport } from './routes/api/radio-session'
 import { Route as ApiRadioSetupRouteImport } from './routes/api/radio-setup'
 import { Route as ApiRadioTokenRouteImport } from './routes/api/radio-token'
@@ -49,6 +51,16 @@ const ApiRadioFloorRoute = ApiRadioFloorRouteImport.update({
   path: '/api/radio-floor',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiRadioDispatchRoute = ApiRadioDispatchRouteImport.update({
+  id: '/api/radio-dispatch',
+  path: '/api/radio-dispatch',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiRadioProfileRoute = ApiRadioProfileRouteImport.update({
+  id: '/api/radio-profile',
+  path: '/api/radio-profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiRadioSessionRoute = ApiRadioSessionRouteImport.update({
   id: '/api/radio-session',
   path: '/api/radio-session',
@@ -72,6 +84,8 @@ export interface FileRoutesByFullPath {
   '/api/health': typeof ApiHealthRoute
   '/api/radio-admin': typeof ApiRadioAdminRoute
   '/api/radio-floor': typeof ApiRadioFloorRoute
+  '/api/radio-dispatch': typeof ApiRadioDispatchRoute
+  '/api/radio-profile': typeof ApiRadioProfileRoute
   '/api/radio-session': typeof ApiRadioSessionRoute
   '/api/radio-setup': typeof ApiRadioSetupRoute
   '/api/radio-token': typeof ApiRadioTokenRoute
@@ -83,6 +97,8 @@ export interface FileRoutesByTo {
   '/api/health': typeof ApiHealthRoute
   '/api/radio-admin': typeof ApiRadioAdminRoute
   '/api/radio-floor': typeof ApiRadioFloorRoute
+  '/api/radio-dispatch': typeof ApiRadioDispatchRoute
+  '/api/radio-profile': typeof ApiRadioProfileRoute
   '/api/radio-session': typeof ApiRadioSessionRoute
   '/api/radio-setup': typeof ApiRadioSetupRoute
   '/api/radio-token': typeof ApiRadioTokenRoute
@@ -95,6 +111,8 @@ export interface FileRoutesById {
   '/api/health': typeof ApiHealthRoute
   '/api/radio-admin': typeof ApiRadioAdminRoute
   '/api/radio-floor': typeof ApiRadioFloorRoute
+  '/api/radio-dispatch': typeof ApiRadioDispatchRoute
+  '/api/radio-profile': typeof ApiRadioProfileRoute
   '/api/radio-session': typeof ApiRadioSessionRoute
   '/api/radio-setup': typeof ApiRadioSetupRoute
   '/api/radio-token': typeof ApiRadioTokenRoute
@@ -108,6 +126,8 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/radio-admin'
     | '/api/radio-floor'
+    | '/api/radio-dispatch'
+    | '/api/radio-profile'
     | '/api/radio-session'
     | '/api/radio-setup'
     | '/api/radio-token'
@@ -119,6 +139,8 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/radio-admin'
     | '/api/radio-floor'
+    | '/api/radio-dispatch'
+    | '/api/radio-profile'
     | '/api/radio-session'
     | '/api/radio-setup'
     | '/api/radio-token'
@@ -130,6 +152,8 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/radio-admin'
     | '/api/radio-floor'
+    | '/api/radio-dispatch'
+    | '/api/radio-profile'
     | '/api/radio-session'
     | '/api/radio-setup'
     | '/api/radio-token'
@@ -142,6 +166,8 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   ApiRadioAdminRoute: typeof ApiRadioAdminRoute
   ApiRadioFloorRoute: typeof ApiRadioFloorRoute
+  ApiRadioDispatchRoute: typeof ApiRadioDispatchRoute
+  ApiRadioProfileRoute: typeof ApiRadioProfileRoute
   ApiRadioSessionRoute: typeof ApiRadioSessionRoute
   ApiRadioSetupRoute: typeof ApiRadioSetupRoute
   ApiRadioTokenRoute: typeof ApiRadioTokenRoute
@@ -191,6 +217,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiRadioFloorRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/radio-dispatch': {
+      id: '/api/radio-dispatch'
+      path: '/api/radio-dispatch'
+      fullPath: '/api/radio-dispatch'
+      preLoaderRoute: typeof ApiRadioDispatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/radio-profile': {
+      id: '/api/radio-profile'
+      path: '/api/radio-profile'
+      fullPath: '/api/radio-profile'
+      preLoaderRoute: typeof ApiRadioProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/radio-session': {
       id: '/api/radio-session'
       path: '/api/radio-session'
@@ -222,6 +262,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   ApiRadioAdminRoute: ApiRadioAdminRoute,
   ApiRadioFloorRoute: ApiRadioFloorRoute,
+  ApiRadioDispatchRoute: ApiRadioDispatchRoute,
+  ApiRadioProfileRoute: ApiRadioProfileRoute,
   ApiRadioSessionRoute: ApiRadioSessionRoute,
   ApiRadioSetupRoute: ApiRadioSetupRoute,
   ApiRadioTokenRoute: ApiRadioTokenRoute,

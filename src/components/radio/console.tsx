@@ -10,6 +10,7 @@ import {
   Settings2,
   ShieldCheck,
   Sun,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
@@ -22,6 +23,9 @@ import { useLiveKitRadio } from "@/hooks/use-livekit-radio";
 import { useAudioLevels } from "@/hooks/use-audio-levels";
 import { useHardwarePtt } from "@/hooks/use-hardware-ptt";
 import { createPttGate } from "@/lib/ptt-gate";
+import { locPayload, postDispatchEvent } from "@/lib/dispatch-client";
+import { onPttLocation } from "@/lib/ptt-location";
+import type { DispatchChannel, DispatchPayload } from "@/lib/dispatch-protocol";
 import {
   START_TONE_MAX_WAIT_MS,
   defaultToneSettings,
@@ -55,14 +59,18 @@ import {
   SetupBanner,
   TransmitBanner,
 } from "@/components/radio/panels";
+import { ProfilePanel } from "@/components/radio/profile-panel";
+import { AnnounceInbox } from "@/components/radio/announce-inbox";
+import { fetchProfiles } from "@/lib/profile-store";
 
-type View = "radio" | "channels" | "activity" | "personnel" | "settings" | "admin";
+type View = "radio" | "channels" | "activity" | "personnel" | "profile" | "settings" | "admin";
 
 const navigation: { id: Exclude<View, "admin">; label: string; icon: typeof Radio }[] = [
   { id: "radio", label: "วิทยุ", icon: Radio },
   { id: "channels", label: "ช่องสื่อสาร", icon: RadioTower },
   { id: "activity", label: "บันทึกการสื่อสาร", icon: Activity },
   { id: "personnel", label: "กำลังพล", icon: Users },
+  { id: "profile", label: "โปรไฟล์ของฉัน", icon: UserRound },
   { id: "settings", label: "ตั้งค่าวิทยุ", icon: Settings2 },
 ];
 
@@ -184,6 +192,11 @@ export function RadioConsole() {
   useEffect(() => {
     if (!isAdmin && view === "admin") setView("radio");
   }, [isAdmin, view]);
+
+  useEffect(() => {
+    if (!radio.sessionToken) return;
+    void fetchProfiles(radio.sessionToken);
+  }, [radio.sessionToken]);
 
   useEffect(() => {
     applyVox(channel === "backup" ? { ...vox, enabled: false } : vox);
@@ -368,6 +381,26 @@ export function RadioConsole() {
       ? radio.pttEnabled && !zello.busy
       : radio.pttEnabled;
   const sending = onWsTransport ? backup.transmitting : radio.transmitting;
+  const dispatchChannel: DispatchChannel = onWsTransport ? "backup" : "main";
+  const dispatchRef = useRef({
+    token: "",
+    identity: "",
+    channel: "main" as DispatchChannel,
+    sendPayload: (_payload: DispatchPayload) => undefined as void,
+  });
+  dispatchRef.current = {
+    token: radio.sessionToken,
+    identity: radio.callsign ?? "",
+    channel: dispatchChannel,
+    sendPayload: (payload) => {
+      if (onWsTransport) {
+        backup.sendControl({ type: payload.t, ...payload });
+        return;
+      }
+      radio.sendDispatch(payload);
+    },
+  };
+  const pttLocRef = useRef({ held: false, id: "" });
 
   // Every PTT source (screen button, hardware key, Android shell) goes through one gate:
   // press -> start tone (max 1 s, only this device hears it, mic still closed) -> open TX;
@@ -396,6 +429,52 @@ export function RadioConsole() {
     route: (held) => {
       try {
         routePttRef.current(held);
+      } catch (error) {
+        console.error(error);
+      }
+      try {
+        const dispatch = dispatchRef.current;
+        pttLocRef.current.held = held;
+        if (held) {
+          const transmissionId = `tx-${Date.now()}`;
+          pttLocRef.current.id = transmissionId;
+          postDispatchEvent(dispatch.token, {
+            event: "talk",
+            phase: "start",
+            channel: dispatch.channel,
+            transmissionId,
+          });
+          onPttLocation({
+            held: true,
+            stillHeld: () => pttLocRef.current.held,
+            send: (fix) => {
+              const id = pttLocRef.current.id;
+              const payload = locPayload({
+                identity: dispatch.identity,
+                fix,
+                channel: dispatch.channel,
+                transmissionId: id,
+                down: true,
+              });
+              dispatch.sendPayload(payload);
+              postDispatchEvent(dispatch.token, {
+                event: "position",
+                channel: dispatch.channel,
+                transmissionId: id,
+                lat: fix.lat,
+                lng: fix.lng,
+              });
+            },
+          });
+        } else {
+          onPttLocation({ held: false, stillHeld: () => false, send: () => undefined });
+          postDispatchEvent(dispatch.token, {
+            event: "talk",
+            phase: "end",
+            channel: dispatch.channel,
+            transmissionId: pttLocRef.current.id,
+          });
+        }
       } catch (error) {
         console.error(error);
       }
@@ -552,6 +631,7 @@ export function RadioConsole() {
             className={`mx-auto max-w-[1120px] px-4 sm:px-6 xl:px-10 ${view === "radio" ? "pb-24 pt-3 lg:pb-10 lg:pt-8" : "pb-28 pt-6 sm:pt-8 lg:pb-10"}`}
           >
             {needsSetup ? <SetupBanner /> : null}
+            <AnnounceInbox token={radio.sessionToken} identity={radio.callsign} />
             {view === "radio" ? (
               <RadioPanel
                 canTransmit={onWsTransport ? panelPtt : radio.canTransmit}
@@ -563,6 +643,7 @@ export function RadioConsole() {
                 participantCount={onWsTransport ? backup.members.length : radio.participantCount}
                 activeSpeaker={radio.activeSpeaker}
                 callsign={radio.callsign}
+                token={radio.sessionToken}
                 statusMessage={userFacingStatusMessage({ isAdmin: radio.isAdmin, linkUp: onWsTransport ? backupReady : radio.connection === "connected", statusMessage: radio.statusMessage })}
                 transportLabel={radio.isAdmin && radio.powered ? transport.label : null}
                 linkUp={onWsTransport ? backupReady : radio.connection === "connected"}
@@ -607,11 +688,38 @@ export function RadioConsole() {
                 }}
               />
             ) : null}
-            {view === "activity" ? <ActivityPanel /> : null}
+            {view === "activity" ? (
+              <ActivityPanel
+                {...(radio.isAdmin
+                  ? { dispatch: {
+                        token: radio.sessionToken,
+                        online: onWsTransport ? backupReady : radio.connection === "connected",
+                        participantCount: onWsTransport ? backup.members.length : radio.participantCount,
+                        activeSpeaker: onWsTransport ? backup.busy : radio.activeSpeaker,
+                        transmitting: sending,
+                        callsign: radio.callsign,
+                        channel: dispatchChannel,
+                        meterLevels,
+                        onBroadcastAnnounce: (input) => {
+                          dispatchRef.current.sendPayload({
+                            t: "announce",
+                            id: input.id,
+                            from: input.from,
+                            text: input.text,
+                            priority: input.priority,
+                            at: input.at,
+                            ...(input.lat != null && input.lng != null ? { lat: input.lat, lng: input.lng } : {}),
+                          });
+                        },
+                      } }
+                    : {})}
+              />
+            ) : null}
             {view === "personnel" ? (
               <PersonnelPanel
                 members={onWsTransport ? backup.members : radio.members}
                 canKick={radio.isAdmin}
+                token={radio.sessionToken}
                 onKick={async (identity) => {
                   const response = await fetch("/api/radio-admin", {
                     method: "POST",
@@ -627,6 +735,9 @@ export function RadioConsole() {
                   if (!body.ok) throw new Error("kick");
                 }}
               />
+            ) : null}
+            {view === "profile" ? (
+              <ProfilePanel token={radio.sessionToken} identity={radio.callsign} isAdmin={radio.isAdmin} />
             ) : null}
             {view === "settings" ? (
               <SettingsPanel

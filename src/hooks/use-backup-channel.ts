@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 
 import { BackupChannel, type BackupRosterMember, type BackupStatus } from "@/lib/backup-channel";
+import { handleIncomingDispatch } from "@/lib/dispatch-client";
+import {
+  endReplayClip,
+  notifyLiveReceive,
+  pushReplayPcm,
+  startReplayClip,
+} from "@/lib/replay-buffer";
 import type { RadioMember, RadioMemberRole } from "@/hooks/use-livekit-radio";
 
 export function useBackupChannel(input: {
@@ -48,9 +55,21 @@ export function useBackupChannel(input: {
         setStatus(next);
         setTransmitting(next === "transmitting");
       },
-      onBusy: setBusy,
-      onEnded: (identity) => endedRef.current(identity),
+      onBusy: (holder) => {
+        setBusy(holder);
+        if (holder) {
+          notifyLiveReceive(true);
+          startReplayClip(holder, 8000);
+        }
+      },
+      onEnded: (identity) => {
+        endReplayClip();
+        notifyLiveReceive(false);
+        endedRef.current(identity);
+      },
       onLevels: setLevels,
+      onDispatch: handleIncomingDispatch,
+      onRxPcm: (samples, sampleRate) => pushReplayPcm(samples, sampleRate),
       onRoster: (list: BackupRosterMember[]) => {
         setMembers(
           list
@@ -83,6 +102,9 @@ export function useBackupChannel(input: {
     members,
     setHeld(held: boolean) {
       channelRef.current?.setHeld(held);
+    },
+    sendControl(message: Record<string, unknown>) {
+      channelRef.current?.sendControl(message);
     },
     prime() {
       channelRef.current?.prime();
