@@ -39,11 +39,15 @@ import type { RadioMember } from "@/hooks/use-livekit-radio";
 import { litSegments, METER_SEGMENTS, segmentColor, type MeterColor } from "@/lib/audio-meter";
 import type { HardwarePttMapping } from "@/lib/hardware-ptt";
 import {
-  endToneFileError,
-  readAudioDuration,
-  storeCustomEndTone,
-  type EndToneSettings,
-} from "@/lib/end-tone";
+  TONE_FILE_ACCEPT,
+  clearCustomTone,
+  decodeToneFile,
+  previewTone,
+  storeCustomTone,
+  toneFileError,
+  type ToneKind,
+  type ToneSettings,
+} from "@/lib/ptt-tones";
 import { radioConnectionLabel, type RadioConnectionState } from "@/lib/radio-console-state";
 import {
   iosNeedsHomeScreen,
@@ -734,8 +738,9 @@ export function SettingsPanel(props: {
   onLogin: () => void;
   isAdmin: boolean;
   onAdmin: () => void;
-  endTone: EndToneSettings;
-  onEndToneChange: (settings: EndToneSettings) => void;
+  startTone: ToneSettings;
+  endTone: ToneSettings;
+  onToneChange: (kind: ToneKind, settings: ToneSettings) => void;
   vox: VoxSettings;
   onVoxChange: (settings: VoxSettings) => void;
   workerUrl: string | null;
@@ -779,7 +784,16 @@ export function SettingsPanel(props: {
       </GlassPanel>
       <HardwarePttPanel controls={props.hardwarePtt} />
       <VoxSettingsPanel settings={props.vox} onChange={props.onVoxChange} />
-      <EndTonePanel settings={props.endTone} onChange={props.onEndToneChange} />
+      <TonePanel
+        kind="start"
+        settings={props.startTone}
+        onChange={(next) => props.onToneChange("start", next)}
+      />
+      <TonePanel
+        kind="end"
+        settings={props.endTone}
+        onChange={(next) => props.onToneChange("end", next)}
+      />
       <PushPanel workerUrl={props.workerUrl} liveKitToken={props.liveKitToken} />
       <GlassPanel className="p-5 sm:p-6" label="การเชื่อมต่อและอุปกรณ์">
         <h2 className="text-lg font-bold">การเชื่อมต่อและอุปกรณ์</h2>
@@ -1018,81 +1032,134 @@ function NumberField({
   );
 }
 
-function EndTonePanel({
+const TONE_COPY: Record<
+  ToneKind,
+  { title: string; toggle: string; description: string; add: string; playNote: string }
+> = {
+  start: {
+    title: "เสียงข้อความพร้อมส่ง (Start Tone)",
+    toggle: "เปิดเสียงข้อความพร้อมส่ง",
+    description:
+      "ดังทุกครั้งที่กดปุ่มพูด ได้ยินเฉพาะคนกด ไม่ส่งออกไปในช่อง พอเสียงจบค่อยเริ่มส่งเสียงพูด (รอไม่เกิน 1 วินาที)",
+    add: "เลือก/เพิ่มไฟล์เสียงของฉัน",
+    playNote: "ตอนกดพูดจะเล่นไม่เกิน 1 วินาทีแรก",
+  },
+  end: {
+    title: "เสียงสิ้นสุดข้อความ (End Tone)",
+    toggle: "เปิดเสียงสิ้นสุดข้อความ",
+    description: "ดังในเครื่องนี้เมื่อคนอื่นพูดจบ (คนพูดเองไม่ได้ยิน ผู้ฟังได้ยิน)",
+    add: "เลือก/เพิ่มไฟล์เสียงของฉัน",
+    playNote: "เล่นไม่เกิน 3 วินาที",
+  },
+};
+
+function TonePanel({
+  kind,
   settings,
   onChange,
 }: {
-  settings: EndToneSettings;
-  onChange: (settings: EndToneSettings) => void;
+  kind: ToneKind;
+  settings: ToneSettings;
+  onChange: (settings: ToneSettings) => void;
 }) {
+  const copy = TONE_COPY[kind];
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   return (
-    <GlassPanel className="p-5 sm:p-6" label="เสียงสิ้นสุดข้อความ">
-      <h2 className="text-lg font-bold">เสียงสิ้นสุดข้อความ</h2>
+    <GlassPanel className="p-5 sm:p-6" label={copy.title}>
+      <h2 className="text-lg font-bold">{copy.title}</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        ได้ยินเฉพาะในเครื่องนี้ เมื่อคนอื่นปล่อยปุ่มพูด
+        ตั้งค่าเฉพาะเครื่องนี้ เสียงไม่ถูกส่งออกไปทางไมโครโฟน
       </p>
       <SettingRow
         icon={Volume2}
-        title="เปิดเสียงสิ้นสุดข้อความ"
-        description="เล่นเมื่อฝั่งตรงข้ามเลิกพูด"
+        title={copy.toggle}
+        description={copy.description}
         checked={settings.enabled}
         onChange={(enabled) => onChange({ ...settings, enabled })}
       />
-      <div className="mt-4 flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant={settings.choice === "default" ? "default" : "outline"}
-          onClick={() => onChange({ ...settings, choice: "default" })}
-        >
-          เสียงเริ่มต้นของระบบ
-        </Button>
-        <Button
-          type="button"
-          variant={settings.choice === "custom" ? "default" : "outline"}
-          onClick={() => onChange({ ...settings, choice: "custom" })}
-        >
-          เสียงของฉัน
-        </Button>
-        <Button
-          type="button"
-          variant={settings.choice === "off" ? "default" : "outline"}
-          onClick={() => onChange({ ...settings, choice: "off" })}
-        >
-          ปิดเสียง
-        </Button>
+      <div className="mt-4 rounded-xl border border-border/70 px-3 py-2 text-sm">
+        <span className="text-muted-foreground">เสียงที่ใช้ตอนนี้ · </span>
+        <span className="font-semibold break-all">
+          {settings.custom && settings.fileName ? settings.fileName : "เสียงเริ่มต้นของระบบ"}
+        </span>
       </div>
-      <label className="mt-4 inline-flex h-11 cursor-pointer items-center rounded-xl border border-input px-4 text-sm font-semibold">
-        + เพิ่มเสียงสิ้นสุดข้อความ
-        <input
-          type="file"
-          accept="audio/mpeg,audio/wav,audio/mp4,audio/aac,.mp3,.wav,.m4a"
-          className="sr-only"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (!file) return;
+      <div className="mt-3 flex flex-wrap gap-2">
+        <label
+          className={`inline-flex h-11 cursor-pointer items-center rounded-xl border border-input px-4 text-sm font-semibold ${busy ? "pointer-events-none opacity-60" : ""}`}
+        >
+          + {copy.add}
+          <input
+            type="file"
+            accept={TONE_FILE_ACCEPT}
+            className="sr-only"
+            disabled={busy}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              setError(null);
+              setNote(null);
+              setBusy(true);
+              void (async () => {
+                try {
+                  const early = toneFileError(file, 1);
+                  if (early) {
+                    setError(early);
+                    return;
+                  }
+                  const duration = await decodeToneFile(file);
+                  const problem = toneFileError(file, duration);
+                  if (problem) {
+                    setError(problem);
+                    return;
+                  }
+                  await storeCustomTone(kind, file);
+                  onChange({ enabled: true, custom: true, fileName: file.name.slice(0, 120) });
+                  setNote(`ใช้ไฟล์ ${file.name} แล้ว · ${copy.playNote}`);
+                } catch {
+                  setError("บันทึกไฟล์ไม่สำเร็จ ลองอีกครั้ง ระหว่างนี้ใช้เสียงเดิมไปก่อน");
+                } finally {
+                  setBusy(false);
+                }
+              })();
+            }}
+          />
+        </label>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 rounded-xl"
+          onClick={() => {
             setError(null);
-            setSaved(false);
-            void readAudioDuration(file).then(async (duration) => {
-              const problem = endToneFileError(file, duration);
-              if (problem) {
-                setError(problem);
-                return;
-              }
-              try {
-                await storeCustomEndTone(file);
-                onChange({ enabled: true, choice: "custom" });
-                setSaved(true);
-              } catch {
-                setError("บันทึกเสียงไม่สำเร็จ ลองอีกครั้ง");
-              }
+            void previewTone(kind, settings).then((ok) => {
+              if (!ok) setError("เล่นเสียงไม่ได้ ลองเพิ่มเสียงในเครื่องแล้วกดอีกครั้ง");
             });
           }}
-        />
-      </label>
-      {saved ? <p className="mt-2 text-sm text-status-good">บันทึกเสียงของฉันแล้ว</p> : null}
+        >
+          ▶ ฟังตัวอย่าง (Preview)
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 rounded-xl"
+          disabled={!settings.custom || busy}
+          onClick={() => {
+            setError(null);
+            onChange({ ...settings, custom: false, fileName: null });
+            void clearCustomTone(kind);
+            setNote("กลับไปใช้เสียงเริ่มต้นของระบบแล้ว");
+          }}
+        >
+          คืนค่าเริ่มต้น (Restore Default)
+        </Button>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">
+        ไฟล์เสียง mp3, wav, m4a หรือ ogg ไม่เกิน 2 MB ยาวไม่เกิน 3 วินาที ถ้าไฟล์เสียหาย
+        ระบบจะใช้เสียงเดิมให้เอง
+      </p>
+      {note ? <p className="mt-2 text-sm text-status-good">{note}</p> : null}
       {error ? <p className="mt-2 text-sm text-radio-red">{error}</p> : null}
     </GlassPanel>
   );
