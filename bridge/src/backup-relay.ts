@@ -197,9 +197,9 @@ export class BackupRoom {
   }
 
   onControl(client: Client, raw: string, hooks: BackupRelayHooks): void {
-    let message: { type?: string; down?: boolean };
+    let message: { type?: string; t?: string; down?: boolean; lat?: number; lng?: number; ch?: string; channel?: string; id?: string; transmissionId?: string; text?: string; priority?: boolean; at?: string };
     try {
-      message = JSON.parse(raw) as { type?: string; down?: boolean };
+      message = JSON.parse(raw) as typeof message;
     } catch {
       return;
     }
@@ -207,9 +207,66 @@ export class BackupRoom {
       sendJson(client.ws, { type: "pong" });
       return;
     }
+    if (message.type === "loc" || message.t === "loc") {
+      const lat = Number(message.lat);
+      const lng = Number(message.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      this.broadcastJson(
+        {
+          type: "loc",
+          t: "loc",
+          i: client.identity,
+          identity: client.identity,
+          lat,
+          lng,
+          down: message.down !== false,
+          ch: message.ch ?? message.channel ?? "backup",
+          id: message.id ?? message.transmissionId,
+        },
+        null,
+      );
+      return;
+    }
+    if (message.type === "announce" || message.t === "announce") {
+      const text = typeof message.text === "string" ? message.text.trim().slice(0, 500) : "";
+      if (!text) return;
+      this.broadcastJson(
+        {
+          type: "announce",
+          t: "announce",
+          id: typeof message.id === "string" ? message.id : `ann-${Date.now()}`,
+          from: client.identity,
+          text,
+          priority: message.priority === true,
+          at: typeof message.at === "string" ? message.at : new Date().toISOString(),
+          lat: message.lat,
+          lng: message.lng,
+        },
+        null,
+      );
+      return;
+    }
     if (message.type !== "ptt") return;
-    if (message.down) this.requestFloor(client, hooks);
-    else if (this.holder === client.identity) this.release(client.identity, hooks);
+    if (message.down) {
+      this.requestFloor(client, hooks);
+      const lat = Number(message.lat);
+      const lng = Number(message.lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        this.broadcastJson(
+          {
+            type: "loc",
+            t: "loc",
+            i: client.identity,
+            identity: client.identity,
+            lat,
+            lng,
+            down: true,
+            ch: "backup",
+          },
+          null,
+        );
+      }
+    } else if (this.holder === client.identity) this.release(client.identity, hooks);
   }
 
   onAudio(client: Client, data: Buffer, onPcm?: (pcm16k: Int16Array) => void): void {

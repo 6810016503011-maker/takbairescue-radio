@@ -65,14 +65,15 @@ async function tokenIsAdmin(config: EffectiveRadioConfig, token: string): Promis
 export async function verifyParticipantToken(
   config: EffectiveRadioConfig,
   token: string,
-): Promise<{ identity: string; role: RadioRole } | null> {
+): Promise<{ identity: string; role: RadioRole; admin: boolean } | null> {
   if (!config.apiKey || !config.apiSecret || !token) return null;
   try {
     const claims = await new TokenVerifier(config.apiKey, config.apiSecret).verify(token);
     const identity = claims.sub ?? "";
     if (!identity) return null;
     const role = claims.attributes?.["radioRole"] === "priority" ? "priority" : "regular";
-    return { identity, role };
+    const admin = claims.attributes?.["radioAdmin"] === "1";
+    return { identity, role, admin };
   } catch {
     return null;
   }

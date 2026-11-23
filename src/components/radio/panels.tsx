@@ -35,6 +35,12 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DispatchCenter, type DispatchCenterProps } from "@/components/radio/dispatch-center";
+import { ReadinessPanel } from "@/components/radio/readiness-panel";
+import { ReplayDock } from "@/components/radio/replay-dock";
+import { TalkerHero } from "@/components/radio/talker-hero";
+import { displayCallsign, displayLabel } from "@/lib/dispatch-protocol";
+import { getProfile, isZelloIdentity, profilePhotoUrl, useProfiles } from "@/lib/profile-store";
 import type { RadioMember } from "@/hooks/use-livekit-radio";
 import { litSegments, METER_SEGMENTS, segmentColor, type MeterColor } from "@/lib/audio-meter";
 import type { HardwarePttMapping } from "@/lib/hardware-ptt";
@@ -203,6 +209,8 @@ export function RadioPanel({
   participantCount,
   activeSpeaker,
   callsign,
+  token,
+  members = [],
   statusMessage,
   onPttHeld,
   channel,
@@ -229,6 +237,8 @@ export function RadioPanel({
   participantCount: number;
   activeSpeaker: string | null;
   callsign: string | null;
+  token: string;
+  members?: { identity: string; memberRole?: string | null }[];
   statusMessage: string | null;
   onPttHeld: (held: boolean) => void;
   channel: RadioChannel;
@@ -248,13 +258,6 @@ export function RadioPanel({
 }) {
   const linked = linkUp ?? connection === "connected";
   const ready = pttEnabled && canTransmit;
-  const speaker = transmitting
-    ? `กำลังส่ง · ${callsign ?? "เครื่องนี้"}`
-    : activeSpeaker
-      ? `กำลังพูด · ${activeSpeaker}`
-      : linked
-        ? "ไม่มีผู้พูด"
-        : "ยังไม่มีข้อมูลผู้พูด";
   const copy = channelCopy(channel);
   return (
     <div className="radio-hold radio-hold-surface space-y-4">
@@ -336,11 +339,17 @@ export function RadioPanel({
                       {linked ? "เชื่อมต่อเสียงแล้ว" : "ยังไม่มีการเชื่อมต่อเสียง"}
                     </span>
                   </div>
-                  <span className="text-primary-foreground/60">{speaker}</span>
                 </>
               )}
             </div>
-            <div className="mt-5 flex flex-col items-center">
+            <TalkerHero
+              token={token}
+              myIdentity={callsign}
+              activeSpeaker={activeSpeaker}
+              transmitting={transmitting}
+              members={members}
+            />
+            <div className="mt-4 flex flex-col items-center">
               <Button
                 type="button"
                 variant="ghost"
@@ -396,7 +405,17 @@ export function RadioPanel({
                 </span>
               </Button>
               <LevelMeters levels={meterLevels} />
-              <p className="mt-4 flex items-center gap-2 text-center text-sm font-semibold text-primary-foreground/80">
+              <ReplayDock />
+              <Button
+                type="button"
+                variant="secondary"
+                className="mt-4 h-12 w-full max-w-sm rounded-xl lg:hidden"
+                onClick={onPower}
+              >
+                <LockKeyhole aria-hidden="true" />
+                {powered ? "ปิดวิทยุ" : "เข้าสู่ระบบวิทยุ"}
+              </Button>
+              <p className="mt-3 flex items-center gap-2 text-center text-sm font-semibold text-primary-foreground/80 lg:mt-4">
                 <LockKeyhole className="size-4" aria-hidden="true" />
                 {ready
                   ? "กดค้างไว้ขณะพูด แล้วปล่อยเมื่อพูดจบ"
@@ -407,7 +426,7 @@ export function RadioPanel({
               ) : null}
             </div>
           </div>
-          <div className="border-t border-primary-foreground/15 bg-primary-foreground/[0.06] p-5 sm:p-7 lg:border-l lg:border-t-0">
+          <div className="hidden border-t border-primary-foreground/15 bg-primary-foreground/[0.06] p-5 sm:p-7 lg:block lg:border-l lg:border-t-0">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-primary-foreground/70">สถานะเครื่อง</p>
@@ -585,7 +604,18 @@ export function ChannelsPanel({
   );
 }
 
-export function ActivityPanel() {
+export function ActivityPanel(props: { dispatch?: DispatchCenterProps }) {
+  if (props.dispatch) {
+    return (
+      <div className="space-y-6">
+        <PageIntro
+          title="ศูนย์สั่งการ"
+          subtitle="แผนที่และประวัติการสื่อสารแบบเรียลไทม์สำหรับผู้ดูแล"
+        />
+        <DispatchCenter {...props.dispatch} />
+      </div>
+    );
+  }
   return (
     <div className="space-y-6">
       <PageIntro
@@ -616,10 +646,12 @@ export function PersonnelPanel({
   members,
   canKick,
   onKick,
+  token = "",
 }: {
   members: RadioMember[];
   canKick: boolean;
   onKick: (identity: string) => Promise<void>;
+  token?: string;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -643,11 +675,11 @@ export function PersonnelPanel({
                       setSelected(member.identity);
                     }}
                   >
-                    <MemberRow member={member} />
+                    <MemberRow member={member} token={token} />
                   </button>
                 ) : (
                   <div className="flex w-full items-center gap-3 rounded-xl border border-border px-3 py-3">
-                    <MemberRow member={member} />
+                    <MemberRow member={member} token={token} />
                   </div>
                 )}
               </li>
@@ -701,7 +733,11 @@ export function PersonnelPanel({
   );
 }
 
-function MemberRow({ member }: { member: RadioMember }) {
+function MemberRow({ member, token = "" }: { member: RadioMember; token?: string }) {
+  const { profiles } = useProfiles(token);
+  const profile = getProfile(member.identity) ?? profiles[member.identity];
+  const zello = isZelloIdentity(member.identity, member.memberRole);
+  const title = zello ? member.identity.replace(/^zello:/i, "") : displayLabel(profile, member.identity);
   const label =
     member.status === "talking"
       ? "กำลังพูด"
@@ -711,13 +747,15 @@ function MemberRow({ member }: { member: RadioMember }) {
   const role =
     member.memberRole === "admin"
       ? "แอดมิน"
-      : member.memberRole === "zello"
+      : member.memberRole === "zello" || zello
         ? "Zello (ระบบเชื่อมต่อ)"
         : "ผู้ใช้ทั่วไป";
+  const photo = profile && profile.photoVersion > 0 && token ? profilePhotoUrl(member.identity, profile.photoVersion, token) : "";
   return (
     <>
+      {photo ? <img className="member-avatar" src={photo} alt="" /> : <div className="member-avatar">{zello ? "Z" : displayCallsign(profile, member.identity).slice(0, 2)}</div>}
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-semibold">{member.identity}</span>
+        <span className="block truncate font-semibold">{title}</span>
         <span
           className={`mt-0.5 block text-xs ${member.memberRole === "admin" ? "font-semibold text-primary" : "text-muted-foreground"}`}
           data-member-role={member.memberRole ?? "user"}
@@ -755,6 +793,9 @@ export function SettingsPanel(props: {
   return (
     <div className="space-y-6">
       <PageIntro title="ตั้งค่าวิทยุ" subtitle="เสียง การเชื่อมต่อ และข้อมูลอุปกรณ์" />
+      <GlassPanel className="p-5 sm:p-6" label="ตรวจความพร้อม">
+        <ReadinessPanel />
+      </GlassPanel>
       <GlassPanel className="p-5 sm:p-6" label="ตั้งค่าเสียง">
         <h2 className="text-lg font-bold">เสียง</h2>
         <p className="mt-1 text-sm text-muted-foreground">ตั้งค่าบนอุปกรณ์นี้</p>

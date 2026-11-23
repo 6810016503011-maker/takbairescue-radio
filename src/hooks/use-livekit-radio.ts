@@ -6,6 +6,15 @@ import {
   newTransmission,
   type EndOfTransmission,
 } from "@/lib/eot";
+import { DISPATCH_DATA_TOPIC, encodeDispatchBytes, type DispatchPayload } from "@/lib/dispatch-protocol";
+import { handleIncomingDispatch } from "@/lib/dispatch-client";
+import {
+  endReplayClip,
+  notifyLiveReceive,
+  pushReplayPcm,
+  startReplayClip,
+} from "@/lib/replay-buffer";
+
 import { busyIdentity, localMayTransmit, pttAllowed, type FloorTalker } from "@/lib/floor-control";
 import { canTransmitOverRadio, type RadioConnectionState } from "@/lib/radio-console-state";
 import { mapLiveKitConnection, micEnabledForPtt, radioLoginErrorMessage } from "@/lib/radio-access";
@@ -36,6 +45,7 @@ type RemoteAudioTrack = {
   kind: string;
   attach: () => HTMLMediaElement;
   detach: () => HTMLMediaElement[];
+  mediaStreamTrack?: MediaStreamTrack;
 };
 type ParticipantLike = {
   identity: string;
@@ -593,6 +603,18 @@ export function useLiveKitRadio({
     alreadyTransmitting: transmitting,
   });
 
+  const sendDispatch = useCallback((payload: DispatchPayload) => {
+    const room = roomRef.current;
+    if (!room) return;
+    const encoded = encodeDispatchBytes(payload);
+    const bytes = new Uint8Array(encoded.byteLength);
+    bytes.set(encoded);
+    void room.localParticipant.publishData(bytes, {
+      reliable: true,
+      topic: DISPATCH_DATA_TOPIC,
+    }).catch((error: unknown) => console.error(error));
+  }, []);
+
   return {
     connection,
     powered,
@@ -616,6 +638,7 @@ export function useLiveKitRadio({
     restoreSession,
     signOut,
     setPttHeld,
+    sendDispatch,
     setVox,
     getMeterTracks,
     localMicLive: snapshot.localMicLive,
@@ -693,6 +716,29 @@ function attachRemoteAudio(track: RemoteAudioTrack, volume: number, transmitting
   element.autoplay = true;
   element.volume = transmitting ? 0 : volume;
   audioRoot().append(element);
+  tapRemoteReplay(track);
+}
+
+function tapRemoteReplay(track: RemoteAudioTrack): void {
+  try {
+    const mediaTrack = track.mediaStreamTrack;
+    if (!mediaTrack) return;
+    const Ctor = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    const ctx = new Ctor();
+    const source = ctx.createMediaStreamSource(new MediaStream([mediaTrack]));
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    processor.onaudioprocess = (event) => {
+      pushReplayPcm(event.inputBuffer.getChannelData(0), ctx.sampleRate);
+    };
+    source.connect(processor);
+    processor.connect(gain);
+    gain.connect(ctx.destination);
+  } catch (error) {
+    console.error(error);
+  }
 }
 
 async function primeMicrophone(noiseSuppression: boolean): Promise<boolean> {
@@ -865,14 +911,20 @@ async function connectRoom(input: {
     input.applySession(true, "reconnecting");
     input.onUnexpectedDisconnect(reason);
   });
-  room.on(RoomEvent.TrackSubscribed, (track) => {
+  room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
     attachRemoteAudio(track, input.volumeRef.current, false);
+    if (!participant.isLocal && track.kind === "audio") {
+      notifyLiveReceive(true);
+      startReplayClip(participant.identity);
+    }
     input.refreshFloor(room);
     input.refreshParticipants(room);
   });
   room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
     for (const element of track.detach()) element.remove();
     if (publication.source === Track.Source.Microphone && !participant.isLocal) {
+      endReplayClip();
+      notifyLiveReceive(false);
       input.onEnded({ identity: participant.identity });
       input.setActiveSpeaker((current) => clearActiveIfIdentity(current, participant.identity));
     }
@@ -881,6 +933,8 @@ async function connectRoom(input: {
   });
   room.on(RoomEvent.TrackMuted, (publication, participant) => {
     if (publication.source === Track.Source.Microphone && !participant.isLocal) {
+      endReplayClip();
+      notifyLiveReceive(false);
       input.onEnded({ identity: participant.identity });
       input.setActiveSpeaker((current) => clearActiveIfIdentity(current, participant.identity));
     }
@@ -892,6 +946,10 @@ async function connectRoom(input: {
     input.refreshParticipants(room);
   });
   room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+    if (topic === DISPATCH_DATA_TOPIC) {
+      handleIncomingDispatch(payload);
+      return;
+    }
     if (topic && topic !== "eot") return;
     const event = decodeEndOfTransmission(payload);
     if (!event) return;
@@ -902,6 +960,8 @@ async function connectRoom(input: {
   });
   room.on(RoomEvent.ParticipantConnected, () => input.refreshParticipants(room));
   room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+    endReplayClip();
+    notifyLiveReceive(false);
     input.onEnded({ identity: participant.identity });
     input.setActiveSpeaker((current) => clearActiveIfIdentity(current, participant.identity));
     input.refreshParticipants(room);

@@ -37,8 +37,14 @@ export class BackupChannel {
       onEnded: (identity: string) => void;
       onLevels: (levels: { tx: number; rx: number }) => void;
       onRoster?: (members: BackupRosterMember[]) => void;
+      onDispatch?: (message: unknown) => void;
+      onRxPcm?: (samples: Float32Array, sampleRate: number) => void;
     },
   ) {}
+
+  sendControl(message: Record<string, unknown>): void {
+    this.send(message);
+  }
 
   private heartbeat: ReturnType<typeof setInterval> | null = null;
 
@@ -137,6 +143,10 @@ export class BackupChannel {
       return;
     }
     if (message.type === "pong") return;
+    if (message.type === "loc" || message.type === "announce") {
+      this.options.onDispatch?.(message);
+      return;
+    }
     if (message.type === "deny") {
       this.socket?.close();
       return;
@@ -168,7 +178,10 @@ export class BackupChannel {
     if (!frame) return;
     this.playback ??= new BackupPlayback();
     this.playback.play(frame);
-    if (!this.transmitting) this.options.onStatus("receiving");
+    if (!this.transmitting) {
+      this.options.onStatus("receiving");
+      this.options.onRxPcm?.(mulawToFloat(frame), 8000);
+    }
     this.options.onLevels({ tx: 0, rx: rms(mulawToFloat(frame)) });
   }
 
