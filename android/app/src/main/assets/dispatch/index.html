@@ -6,48 +6,57 @@
 <title>ศูนย์สั่งการ</title>
 <link rel="stylesheet" href="leaflet.css"/>
 <style>
-  :root { --bg:#070b14; --panel:rgba(8,14,28,.82); --gold:#f0c14b; --gold-dim:rgba(240,193,75,.28); --red:#ff4d3a; --cyan:#3dffc5; --text:#f4f1e8; --muted:rgba(244,241,232,.68); }
+  :root { --bg:#f6f3ea; --panel:#fffdf7; --gold:#c1a141; --gold-fg:#2a1f00; --red:#be2323; --text:#1c1a16; --muted:#5c584e; --border:rgba(28,26,22,.12); --chip:rgba(193,161,65,.16); }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1a1820; --panel:#23202b; --gold:#d0ad42; --gold-fg:#1a1406; --text:#f4f1e8; --muted:#b7b0a0; --border:rgba(244,241,232,.12); --chip:rgba(208,173,66,.18); }
+  }
   * { box-sizing:border-box; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:"Noto Sans Thai",system-ui,sans-serif; }
-  .hud { display:flex; flex-direction:column; min-height:100%; background:
-    repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(240,193,75,.025) 3px,rgba(240,193,75,.025) 4px),
-    radial-gradient(900px 400px at 50% -10%,rgba(240,193,75,.12),transparent 55%), var(--bg); }
-  .status { display:flex; flex-wrap:wrap; gap:.5rem .8rem; padding:.65rem .8rem; font-weight:700; font-size:13px;
-    background:rgba(7,11,20,.9); border-bottom:1px solid var(--gold-dim); }
-  .dot { width:.7rem; height:.7rem; border-radius:99px; background:var(--cyan); box-shadow:0 0 10px var(--cyan); display:inline-block; }
-  .dot.down { background:var(--red); box-shadow:0 0 10px var(--red); }
-  .timer { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--gold); text-shadow:0 0 10px rgba(240,193,75,.5); }
-  .talker { margin:.6rem .7rem 0; padding:.7rem .85rem; border-radius:1rem; display:flex; justify-content:space-between; gap:.5rem; align-items:center;
-    background:linear-gradient(90deg,rgba(255,77,58,.22),rgba(8,14,28,.7)); border:1px solid rgba(255,77,58,.45); }
-  .talker b { font-size:1.25rem; }
-  .body { display:flex; flex-direction:column; flex:1; padding:.6rem; gap:.6rem; }
-  @media (min-width:800px) { .body { flex-direction:row; } .side { width:320px; flex:none; } }
-  .map { position:relative; flex:1; min-height:52vh; border:1px solid var(--gold-dim); border-radius:1rem; overflow:hidden; }
-  #map { height:100%; min-height:52vh; background:#0b101b; }
-  .float { position:absolute; left:.6rem; right:.6rem; bottom:.6rem; z-index:500; display:flex; justify-content:space-between; gap:.5rem; align-items:flex-end; }
-  button { min-height:44px; padding:0 .9rem; border-radius:.8rem; border:1px solid var(--gold-dim); background:var(--panel); color:var(--text); font-weight:700; }
-  .side { display:flex; flex-direction:column; gap:.6rem; }
-  .panel { background:var(--panel); border:1px solid var(--gold-dim); border-radius:1rem; backdrop-filter:blur(12px); }
-  .panel h3 { margin:0; padding:.7rem .8rem .4rem; font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; color:var(--gold); }
-  .list { max-height:220px; overflow:auto; padding:0 .4rem .5rem; }
+  .hud { display:flex; flex-direction:column; min-height:100%; background:var(--bg); }
+  .status { display:flex; flex-wrap:wrap; gap:.4rem .5rem; padding:.65rem .8rem; font-weight:700; font-size:13px; border-bottom:1px solid var(--border); }
+  .chip { display:inline-flex; align-items:center; gap:.35rem; min-height:32px; padding:.15rem .7rem; border-radius:999px; background:var(--chip); border:1px solid var(--border); }
+  .dot { width:.65rem; height:.65rem; border-radius:99px; background:#1f9d55; display:inline-block; }
+  .dot.down { background:var(--red); }
+  .timer { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--gold); font-weight:800; }
+  .talker { margin:.55rem .7rem 0; padding:.55rem .85rem; border-radius:.9rem; display:flex; justify-content:space-between; gap:.5rem; align-items:center;
+    background:color-mix(in srgb, var(--red) 12%, var(--panel)); border:1px solid color-mix(in srgb, var(--red) 40%, transparent); }
+  .talker b { font-size:1.05rem; }
+  .body { display:flex; flex-direction:column; flex:1; padding:.55rem; gap:.55rem; min-height:0; }
+  @media (orientation:landscape) and (min-width:700px) {
+    .body { flex-direction:row; }
+    .side { width:320px; flex:none; }
+    .tabs { display:none !important; }
+    .panel.hidden { display:flex !important; }
+    .map, #map { height:100%; min-height:280px; max-height:none; }
+  }
+  .map { position:relative; flex:none; height:56vh; max-height:56vh; min-height:0; border:1px solid var(--border); border-radius:1rem; overflow:hidden; }
+  #map { height:100%; min-height:100%; background:#dce6d4; }
+  .float { position:absolute; left:.6rem; right:.6rem; bottom:.6rem; z-index:500; display:flex; justify-content:flex-end; gap:.5rem; }
+  button { min-height:44px; padding:0 .9rem; border-radius:.8rem; border:0; background:var(--gold); color:var(--gold-fg); font-weight:800; }
+  .side { display:flex; flex-direction:column; gap:.55rem; min-height:0; }
+  .tabs { display:flex; gap:.4rem; }
+  .tabs button { flex:1; background:transparent; color:inherit; border:1px solid var(--border); }
+  .tabs button.on { background:var(--gold); color:var(--gold-fg); border-color:transparent; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:1rem; display:flex; flex-direction:column; min-height:0; }
+  .panel.hidden { display:none; }
+  .panel h3 { margin:0; padding:.7rem .8rem .4rem; font-size:.95rem; font-weight:800; color:inherit; text-transform:none; letter-spacing:0; }
+  .list { max-height:28vh; overflow:auto; padding:0 .4rem .5rem; }
   .row { display:block; width:100%; text-align:left; padding:.6rem .5rem; margin:0 0 2px; background:transparent; border:0; border-radius:.6rem; font:inherit; color:inherit; }
-  .row time { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--gold); margin-right:.3rem; }
-  form { padding:.5rem .7rem .8rem; border-top:1px solid var(--gold-dim); display:grid; gap:.4rem; }
-  textarea { width:100%; min-height:72px; border-radius:.7rem; border:1px solid var(--gold-dim); background:rgba(7,11,20,.7); color:var(--text); font:inherit; padding:.6rem; }
+  .row time { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--muted); margin-right:.3rem; font-size:12px; }
+  form { padding:.5rem .7rem .8rem; border-top:1px solid var(--border); display:grid; gap:.4rem; }
+  textarea { width:100%; min-height:72px; border-radius:.7rem; border:1px solid var(--border); background:var(--bg); color:var(--text); font:inherit; padding:.6rem; }
   label { display:flex; align-items:center; gap:.4rem; font-size:.92rem; }
-  .priority { color:#ffd0cb; }
+  .priority { color:var(--red); }
   .marker { position:relative; width:18px; height:18px; }
-  .marker i { position:absolute; inset:3px; border-radius:99px; background:var(--gold); border:2px solid #fff3c4; box-shadow:0 0 10px var(--gold); }
-  .marker.talk i { background:var(--red); border-color:#ffd0cb; box-shadow:0 0 14px var(--red); }
-  .marker.ann i { background:#7ab8ff; box-shadow:0 0 10px #7ab8ff; }
-  .marker span { position:absolute; left:22px; top:-6px; white-space:nowrap; padding:2px 7px; border-radius:6px; background:rgba(7,11,20,.86); border:1px solid var(--gold-dim); font-size:11px; font-weight:700; }
+  .marker i { position:absolute; inset:3px; border-radius:99px; background:var(--gold); border:2px solid #fff8df; box-shadow:0 0 8px rgba(193,161,65,.6); }
+  .marker.talk i { background:var(--red); border-color:#ffd0cb; box-shadow:0 0 12px rgba(190,35,35,.7); }
+  .marker.ann i { background:#3b82f6; box-shadow:0 0 8px #3b82f6; }
+  .marker span { position:absolute; left:22px; top:-6px; white-space:nowrap; padding:2px 7px; border-radius:6px; background:var(--panel); border:1px solid var(--border); font-size:11px; font-weight:700; color:var(--text); }
   .pulse { position:absolute; inset:-8px; border-radius:99px; border:2px solid var(--red); animation:p 1.4s ease-out infinite; }
   @keyframes p { from{transform:scale(.7);opacity:.7} to{transform:scale(1.8);opacity:0} }
-  .leaflet-control-attribution { background:rgba(7,11,20,.75)!important; color:var(--muted)!important; font-size:10px; }
-  .leaflet-control-attribution a { color:var(--gold)!important; }
-  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45); }
-  #map.leaflet-container { background:#070b14; }
-  .leaflet-control-zoom a { background:rgba(8,14,28,.88)!important; color:#f0c14b!important; border:1px solid rgba(240,193,75,.35)!important; }
+  .leaflet-control-attribution { background:color-mix(in srgb, var(--panel) 88%, transparent)!important; color:var(--muted)!important; font-size:10px; }
+  .leaflet-control-attribution a { color:inherit!important; }
+  .leaflet-control-zoom a { background:var(--panel)!important; color:var(--text)!important; border:1px solid var(--border)!important; }
 </style>
 </head>
 <body>
@@ -56,11 +65,15 @@
   <div class="talker" id="talker" hidden></div>
   <div class="body">
     <div class="map"><div id="map"></div>
-      <div class="float"><button type="button" id="goto">🎙️ ไปยังผู้พูดล่าสุด</button></div>
+      <div class="float"><button type="button" id="goto">ไปยังผู้พูดล่าสุด</button></div>
     </div>
     <div class="side">
-      <div class="panel"><h3>ประวัติการสื่อสาร</h3><div class="list" id="history"></div></div>
-      <div class="panel">
+      <div class="tabs">
+        <button type="button" id="tab-history" class="on">ประวัติ</button>
+        <button type="button" id="tab-announce">ประกาศ</button>
+      </div>
+      <div class="panel" id="panel-history"><h3>ประวัติการสื่อสาร</h3><div class="list" id="history"></div></div>
+      <div class="panel" id="panel-announce">
         <h3>ประกาศ</h3>
         <div class="list" id="announcements"></div>
         <form id="announce">
@@ -93,6 +106,8 @@
   setTimeout(invalidate, 800);
   if (window.ResizeObserver) new ResizeObserver(invalidate).observe(document.getElementById("map"));
   window.mapInvalidate = invalidate;
+  window.addEventListener("orientationchange", function(){ setTimeout(invalidate, 50); setTimeout(invalidate, 250); setTimeout(invalidate, 800); });
+  window.addEventListener("resize", invalidate);
   const markers = {}, anns = {};
   let state = { positions:{}, history:[], announcements:[] };
   let live = { online:false, count:0, talker:null, channel:"ช่องหลัก", tx:"00:00", transmitting:false };
@@ -139,16 +154,14 @@
   }
   function render(){
     document.getElementById("status").innerHTML =
-      '<span class="dot'+(live.online?"":" down")+'"></span>' +
-      (live.online ? "🟢 ระบบออนไลน์" : "🔴 ระบบออฟไลน์") +
-      " | 🎙️ ผู้พูดล่าสุด: " + (live.talker || (state.history[0] && state.history[0].callsign) || "—") +
-      " | " + live.channel +
-      ' | <span class="timer">TX ' + live.tx + "</span>" +
-      " | สมาชิกออนไลน์ " + live.count + " คน";
+      '<span class="chip"><span class="dot'+(live.online?"":" down")+'"></span>'+(live.online?"ออนไลน์":"ออฟไลน์")+"</span>" +
+      '<span class="chip">'+escapeHtml(live.channel)+"</span>" +
+      '<span class="chip">สมาชิก '+live.count+" คน</span>" +
+      '<span class="chip timer">TX ' + live.tx + "</span>";
     const box = document.getElementById("talker");
-    if (live.talker && (live.transmitting || true) && live.tx !== "00:00" || live.talker) {
-      box.hidden = !live.talker;
-      box.innerHTML = live.talker ? "<div><b>🎙️ "+escapeHtml(live.talker)+"</b><div>กำลังพูด · "+escapeHtml(live.channel)+"</div></div><div class='timer' style='font-size:1.5rem'>"+live.tx+"</div>" : "";
+    if (live.talker) {
+      box.hidden = false;
+      box.innerHTML = "<div><b>🎙️ "+escapeHtml(live.talker)+"</b><div>กำลังพูด · "+escapeHtml(live.channel)+"</div></div><div class='timer'>"+live.tx+"</div>";
     } else box.hidden = true;
     const hist = document.getElementById("history");
     hist.innerHTML = state.history.length ? state.history.map((e,i) =>
@@ -205,6 +218,18 @@
       render();
     } catch (err) { console.log(err); }
   };
+  const histBtn = document.getElementById("tab-history");
+  const annBtn = document.getElementById("tab-announce");
+  function showSheet(which){
+    document.getElementById("panel-history").classList.toggle("hidden", which !== "history");
+    document.getElementById("panel-announce").classList.toggle("hidden", which !== "announce");
+    histBtn.classList.toggle("on", which === "history");
+    annBtn.classList.toggle("on", which === "announce");
+    setTimeout(invalidate, 50);
+  }
+  histBtn.onclick = function(){ showSheet("history"); };
+  annBtn.onclick = function(){ showSheet("announce"); };
+  showSheet("history");
   render();
 </script>
 </body>

@@ -468,7 +468,30 @@ object RadioController : LiveKitEngine.Listener {
 
     suspend fun saveProfile(fields: Map<String, Any?>): Result<th.takbairescue.radio.radio.PublicProfile> {
         val token = current?.token ?: return Result.failure(IllegalStateException("auth"))
-        return ProfileStore.save(api(), token, fields)
+        val result = ProfileStore.save(api(), token, fields)
+        result.getOrNull()?.let { broadcastProfile(it) }
+        return result
+    }
+
+    fun offerProfileUpdate(payload: JSONObject) {
+        val identity = payload.optString("identity")
+        if (identity.isEmpty()) return
+        if (identity == current?.identity && payload.optInt("photoVersion", -1) < (ProfileStore.get(identity)?.photoVersion ?: 0)) return
+        ProfileStore.applyUpdate(payload)
+    }
+
+    private fun broadcastProfile(profile: th.takbairescue.radio.radio.PublicProfile) {
+        val payload = JSONObject()
+            .put("t", "profile_updated")
+            .put("type", "profile_updated")
+            .put("identity", profile.identity)
+            .put("callsign", profile.callsign)
+            .put("displayName", profile.displayName)
+            .put("unit", profile.unit)
+            .put("photoVersion", profile.photoVersion)
+            .put("updatedAt", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date()))
+        runCatching { backup?.sendControl(payload) }
+        runCatching { engine.publishDispatch(payload.toString().toByteArray(Charsets.UTF_8)) }
     }
 
     private fun startTick() {

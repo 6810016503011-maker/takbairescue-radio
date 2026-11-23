@@ -265,7 +265,14 @@ class LiveKitEngine(
             }
             is RoomEvent.TrackMuted -> {
                 val p = event.participant
-                if (event.publication.source == Track.Source.MICROPHONE && p !== r.localParticipant) ended(p.identity?.value, null)
+                if (event.publication.source == Track.Source.MICROPHONE && p.identity?.value != identity) ended(p.identity?.value, null)
+            }
+            is RoomEvent.TrackUnmuted -> {
+                val p = event.participant
+                if (event.publication.source == Track.Source.MICROPHONE && p.identity?.value != identity) {
+                    ReplayRecorder.notifyLiveReceive(true)
+                    ReplayRecorder.start(p.identity?.value ?: "ไม่ทราบชื่อ")
+                }
             }
             is RoomEvent.DataReceived -> onData(r, event)
             is RoomEvent.ParticipantDisconnected -> ended(event.participant.identity?.value, null)
@@ -285,6 +292,7 @@ class LiveKitEngine(
                 val o = org.json.JSONObject(String(event.data, Charsets.UTF_8))
                 val kind = o.optString("t").ifEmpty { o.optString("type") }
                 if (kind == "announce") RadioController.offerAnnouncement(o)
+                if (kind == "profile_updated") RadioController.offerProfileUpdate(o)
             }
             return
         }
