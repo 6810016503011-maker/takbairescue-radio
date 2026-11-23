@@ -29,8 +29,7 @@ sealed class ApiResult<out T> {
     data class Err(val error: String, val status: Int = 0) : ApiResult<Nothing>()
 }
 
-data class SetupInfo(val configured: Boolean, val room: String?, val backupUrl: String?, val backupFallbackUrl: String?,
-    val zelloUrl: String?,
+data class SetupInfo(val configured: Boolean, val room: String?, val backupUrl: String?, val zelloUrl: String?,
     val minutesQuota: Boolean = false, val preferBackup: Boolean = false, val quotaUntil: Long = 0L)
 
 /** The existing Cloudflare Worker APIs (same JSON the web client sends; session goes in the body, no cookies). */
@@ -73,10 +72,8 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
     suspend fun setup(): SetupInfo? = runCatching {
         val o = get("$base/api/radio-setup") ?: return@runCatching null
         SetupInfo(o.optBoolean("configured"), o.optString("room").ifEmpty { null },
-            o.optString("backupUrl").ifEmpty { null },
-            o.optString("backupFallbackUrl").ifEmpty { null },
-            o.optString("zelloUrl").ifEmpty { null },
-            minutesQuota = o.optBoolean("minutesQuota"),
+            o.optString("backupUrl").ifEmpty { null }, o.optString("zelloUrl").ifEmpty { null },
+            minutesQuota = o.optBoolean("minutesQuota") || o.optBoolean("preferBackup"),
             preferBackup = o.optBoolean("preferBackup") || o.optBoolean("minutesQuota"),
             quotaUntil = o.optLong("quotaUntil"))
     }.getOrNull()

@@ -125,7 +125,6 @@ object RadioController : LiveKitEngine.Listener {
     private var backupJob: Job? = null
     private var current: TokenResult? = null
     private var setupBackupUrl: String? = null
-    private var setupBackupFallbackUrl: String? = null
     private var setupZelloUrl: String? = null
     private var reconnectJob: Job? = null
     private var refreshJob: Job? = null
@@ -311,22 +310,21 @@ object RadioController : LiveKitEngine.Listener {
         val s = api().setup()
         if (s != null) {
             if (!s.backupUrl.isNullOrBlank()) prefs.lastBackupUrl = s.backupUrl
-            if (!s.backupFallbackUrl.isNullOrBlank()) prefs.lastBackupFallbackUrl = s.backupFallbackUrl
             setupBackupUrl = s.backupUrl ?: prefs.lastBackupUrl.ifEmpty { null }
-            setupBackupFallbackUrl = s.backupFallbackUrl ?: prefs.lastBackupFallbackUrl.ifEmpty { null }
             setupZelloUrl = s.zelloUrl
-            val prefer = s.preferBackup || s.minutesQuota
+            val prefer = s.minutesQuota || s.preferBackup
+            val wasPrefer = preferBackup()
             prefs.preferBackup = prefer
-            if (s.minutesQuota) {
+            if (prefer) {
                 val until = if (s.quotaUntil > 0L) s.quotaUntil else prefs.minutesQuotaUntil
                 if (until > prefs.minutesQuotaUntil) prefs.minutesQuotaUntil = until
             } else {
                 prefs.minutesQuotaUntil = 0L
+                if (wasPrefer) scope.launch { promoteLiveKit() }
             }
             _ui.update { it.copy(backupEnabled = setupBackupUrl != null, zelloEnabled = s.zelloUrl != null) }
         } else if (prefs.lastBackupUrl.isNotEmpty()) {
             setupBackupUrl = prefs.lastBackupUrl
-            setupBackupFallbackUrl = prefs.lastBackupFallbackUrl.ifEmpty { null }
             _ui.update { it.copy(backupEnabled = true) }
         }
         val warmup = setupZelloUrl ?: setupBackupUrl
@@ -740,8 +738,7 @@ object RadioController : LiveKitEngine.Listener {
         val c = current ?: return
         if (backup != null) return
         val ch = BackupChannel(scope, url, "${c.room}-backup", { api().backupTicket(current?.token ?: "") },
-            { who -> if (who != current?.identity) playEndTone("$who:${System.currentTimeMillis() / 1200}") },
-            fallbackUrl = setupBackupFallbackUrl)
+            { who -> if (who != current?.identity) playEndTone("$who:${System.currentTimeMillis() / 1200}") })
         backup = ch
         ch.connect()
         backupJob = scope.launch { ch.state.collect { b -> _ui.update { recompute(it.copy(backupStatus = b.status)) } } }
