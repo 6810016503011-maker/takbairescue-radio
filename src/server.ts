@@ -8,6 +8,7 @@ import { getRadioRepository, setRequestPlatformContext } from "./lib/radio-repos
 import { probeLiveKitFromServer } from "./lib/radio-link-status.server";
 import { applySecurityHeaders } from "./lib/security-headers";
 import { isAppDownloadPath, serveAppDownload } from "./lib/app-download";
+import { RadioRoom } from "./lib/radio-room.do";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -53,6 +54,8 @@ function isH3SwallowedErrorBody(body: string): boolean {
 // Hosting compresses every response at the edge. Never compress a body (gzip, brotli,
 // CompressionStream) or set content-encoding here or in a server route: the body gets encoded
 // twice and renders garbled.
+export { RadioRoom };
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     // Android APK download (/app/TAKBAIRESCUEPOC*.apk) from KV chunks; never touches the radio app.
