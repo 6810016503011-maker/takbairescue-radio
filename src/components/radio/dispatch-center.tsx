@@ -1,4 +1,4 @@
-import { getProfile, useProfiles } from "@/lib/profile-store";
+import { getProfile, profilePhotoUrl, useProfiles } from "@/lib/profile-store";
 import { displayLabel } from "@/lib/dispatch-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Map as LeafletMap, Marker as LeafletMarker } from "leaflet";
@@ -220,7 +220,7 @@ export function DispatchCenter(props: DispatchCenterProps) {
         className: "",
         iconSize: [18, 18],
         iconAnchor: [9, 9],
-        html: markerHtml(displayLabel(getProfile(position.identity), position.identity), talking, false),
+        html: markerHtml(displayLabel(getProfile(position.identity), position.identity), talking, false, false, photoOf(position.identity, props.token)),
       });
       const existing = markersRef.current.get(position.identity);
       if (existing) {
@@ -246,7 +246,7 @@ export function DispatchCenter(props: DispatchCenterProps) {
         className: "",
         iconSize: [18, 18],
         iconAnchor: [9, 9],
-        html: markerHtml(displayLabel(getProfile(item.from), item.from), false, true, item.priority),
+        html: markerHtml(displayLabel(getProfile(item.from), item.from), false, true, item.priority, photoOf(item.from, props.token)),
       });
       const existing = announceMarkersRef.current.get(item.id);
       if (existing) {
@@ -331,8 +331,9 @@ export function DispatchCenter(props: DispatchCenterProps) {
 
       {talker ? (
         <div className="dispatch-hud__talker" role="status">
+          {photoOf(talker, props.token) ? <img className="dispatch-hud__face" src={photoOf(talker, props.token) ?? ""} alt="" /> : null}
           <div>
-            <div className="dispatch-hud__talker-name">🎙️ {displayLabel(getProfile(talker), talker)}</div>
+            <div className="dispatch-hud__talker-name">{displayLabel(getProfile(talker), talker)}</div>
             <div>กำลังพูด · {channelName}</div>
           </div>
           <div className="dispatch-hud__timer" style={{ fontSize: "1.8rem" }}>
@@ -381,9 +382,12 @@ export function DispatchCenter(props: DispatchCenterProps) {
                     className={`dispatch-hud__row${talker === who && index === 0 ? " is-live" : ""}`}
                     onClick={() => panToMember(who, entry)}
                   >
+                    {photoOf(who, props.token) ? <img className="dispatch-hud__face is-row" src={photoOf(who, props.token) ?? ""} alt="" /> : null}
+                    <span>
                     <time>{formatBangkokTime(entry.at)}</time>
                     {displayLabel(getProfile(who), entry.callsign)} — {entry.channel}
                     {entry.lat == null ? " · ไม่มีพิกัด" : ""}
+                    </span>
                   </button>
                   );
                 })
@@ -463,11 +467,21 @@ export function DispatchCenter(props: DispatchCenterProps) {
   );
 }
 
-function markerHtml(name: string, talking: boolean, announce: boolean, priority = false): string {
+function photoOf(identity: string | null | undefined, token: string): string | null {
+  if (!identity || !token) return null;
+  const profile = getProfile(identity);
+  if (!profile || profile.photoVersion <= 0) return null;
+  return profilePhotoUrl(profile.identity, profile.photoVersion, token);
+}
+
+function markerHtml(name: string, talking: boolean, announce: boolean, priority = false, photo: string | null = null): string {
   const cls = ["dispatch-marker", talking ? "is-talking" : "", announce ? "is-announce" : ""].filter(Boolean).join(" ");
   const live = talking ? '<span class="dispatch-marker__pulse"></span><span class="dispatch-marker__radar"></span>' : "";
   const tag = talking ? `${escapeHtml(name)} · กำลังพูด` : escapeHtml(name) + (priority ? " · ด่วน" : "");
-  return `<div class="${cls}">${live}<span class="dispatch-marker__dot"></span><span class="dispatch-marker__label">${tag}</span></div>`;
+  const dot = photo
+    ? `<span class="dispatch-marker__dot is-photo" style="background-image:url('${escapeHtml(photo)}')"></span>`
+    : `<span class="dispatch-marker__dot"></span>`;
+  return `<div class="${cls}">${live}${dot}<span class="dispatch-marker__label">${tag}</span></div>`;
 }
 
 function escapeHtml(value: string): string {
