@@ -11,7 +11,7 @@ import {
   parseDispatchPayload,
 } from "@/lib/dispatch-protocol";
 import { locPayload } from "@/lib/dispatch-client";
-import { handleRadioDispatch, resetDispatchStateForTests } from "@/lib/radio-dispatch.server";
+import { handleRadioDispatch, resetDispatchStateForTests, shouldPersistPosition } from "@/lib/radio-dispatch.server";
 import {
   handleRadioProfile,
   overwritePhotoMemoryForTests,
@@ -494,5 +494,16 @@ describe("member profiles", () => {
     const bytes3 = await fetchPhoto(third.profile.photoVersion);
     expect(bytes3.equals(bytes2)).toBe(false);
     expect(bytes3.equals(bytes1)).toBe(false);
+  });
+});
+
+describe("dispatch position KV throttle", () => {
+  it("skips a KV write when the same unit barely moved within 15 seconds", () => {
+    const prev = { identity: "A-01", lat: 6.25, lng: 102.17, at: "2026-11-23T12:00:00.000Z" };
+    const next = { identity: "A-01", lat: 6.25001, lng: 102.17, at: "2026-11-23T12:00:05.000Z" };
+    expect(shouldPersistPosition(prev, next)).toBe(false);
+    expect(shouldPersistPosition(undefined, next)).toBe(true);
+    expect(shouldPersistPosition(prev, { ...next, at: "2026-11-23T12:00:20.000Z" })).toBe(true);
+    expect(shouldPersistPosition(prev, { ...next, lat: 6.26, at: "2026-11-23T12:00:05.000Z" })).toBe(true);
   });
 });

@@ -39,6 +39,25 @@ describe("app download", () => {
     expect(isAppDownloadPath("/app/../x.apk")).toBe(false);
     expect(isAppDownloadPath("/api/radio-setup")).toBe(false);
     expect(isAppDownloadPath("/")).toBe(false);
+    expect(isAppDownloadPath("/app")).toBe(true);
+    expect(isAppDownloadPath("/app/")).toBe(true);
+    expect(isAppDownloadPath("/app/manifest.json")).toBe(true);
+  });
+
+  it("lists APKs on /app and exposes a public manifest", async () => {
+    const index = await serveAppDownload(new Request("https://x.test/app"), env);
+    expect(index.status).toBe(200);
+    expect(index.headers.get("content-type")).toContain("text/html");
+    const html = await index.text();
+    expect(html).toContain("/app/TAKBAIRESCUEPOC-1.0.1.apk");
+    expect(html).toContain("sha256 abc");
+    const slash = await serveAppDownload(new Request("https://x.test/app/"), env);
+    expect(slash.status).toBe(200);
+    const json = await serveAppDownload(new Request("https://x.test/app/manifest.json"), env);
+    expect(json.status).toBe(200);
+    const body = (await json.json()) as { latest: string; files: Record<string, { size: number; sha256: string }> };
+    expect(body.latest).toBe("TAKBAIRESCUEPOC-1.0.1.apk");
+    expect(body.files["TAKBAIRESCUEPOC-1.0.1.apk"]).toEqual({ size: 5, sha256: "abc" });
   });
 
   it("streams the latest APK from its chunks with download headers", async () => {

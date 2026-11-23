@@ -7,6 +7,7 @@ import type { EffectiveRadioConfig } from "@/lib/radio-auth.server";
 const KEY = "link:livekit";
 const PROBE_IDENTITY = "health-probe";
 const PROBE_MIN_INTERVAL_MS = 8 * 60 * 1000;
+const PROBE_ERROR_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const PROBE_TIMEOUT_MS = 5_000;
 /** LiveKit Build quota resets 1 Dec 2026 00:00 Asia/Bangkok (UTC+7). */
 export const LIVEKIT_QUOTA_RESET_MS = Date.parse("2026-11-30T17:00:00.000Z");
@@ -16,9 +17,10 @@ export type LiveKitLinkStatus = {
   preferBackup: boolean;
   minutesQuotaUntil: number | null;
   lastProbeAt: number | null;
+  lastProbeReason?: "ok" | "quota" | "error" | "not_configured" | null;
 };
 
-let memory: LiveKitLinkStatus = { preferBackup: false, minutesQuotaUntil: null, lastProbeAt: null };
+let memory: LiveKitLinkStatus = { preferBackup: false, minutesQuotaUntil: null, lastProbeAt: null, lastProbeReason: null };
 
 export function nextQuotaResetMs(now = Date.now()): number {
   const fixed = Number.isFinite(LIVEKIT_QUOTA_RESET_MS) ? LIVEKIT_QUOTA_RESET_MS : 0;
@@ -36,6 +38,13 @@ function normalize(status: Partial<LiveKitLinkStatus> | null | undefined): LiveK
     preferBackup: status?.preferBackup === true || (typeof status?.minutesQuotaUntil === "number" && status.minutesQuotaUntil > Date.now()),
     minutesQuotaUntil: typeof status?.minutesQuotaUntil === "number" ? status.minutesQuotaUntil : null,
     lastProbeAt: typeof status?.lastProbeAt === "number" ? status.lastProbeAt : null,
+    lastProbeReason:
+      status?.lastProbeReason === "ok" ||
+      status?.lastProbeReason === "quota" ||
+      status?.lastProbeReason === "error" ||
+      status?.lastProbeReason === "not_configured"
+        ? status.lastProbeReason
+        : null,
   };
 }
 
@@ -64,17 +73,37 @@ async function persist(status: LiveKitLinkStatus): Promise<LiveKitLinkStatus> {
   return { ...memory };
 }
 
+
+export function resetLinkStatusForTests(): void {
+  memory = { preferBackup: false, minutesQuotaUntil: null, lastProbeAt: null, lastProbeReason: null };
+}
+
 export async function reportMinutesQuota(now = Date.now()): Promise<LiveKitLinkStatus> {
   const current = await readLinkStatus();
   return persist({
     preferBackup: true,
     minutesQuotaUntil: Math.max(current.minutesQuotaUntil ?? 0, nextQuotaResetMs(now)),
     lastProbeAt: current.lastProbeAt,
+    lastProbeReason: "quota",
   });
 }
 
-export async function reportLiveKitOk(): Promise<LiveKitLinkStatus> {
-  return persist({ preferBackup: false, minutesQuotaUntil: null, lastProbeAt: Date.now() });
+export async function reportLiveKitOk(reason: "ok" | null = "ok"): Promise<LiveKitLinkStatus> {
+  return persist({ preferBackup: false, minutesQuotaUntil: null, lastProbeAt: Date.now(), lastProbeReason: reason });
+}
+
+async function rememberProbeReason(
+  reason: "ok" | "quota" | "error" | "not_configured",
+): Promise<LiveKitLinkStatus> {
+  const current = await readLinkStatus();
+  return persist({ ...current, lastProbeAt: current.lastProbeAt ?? Date.now(), lastProbeReason: reason });
+}
+
+export function probeIntervalMs(status: Pick<LiveKitLinkStatus, "lastProbeReason">): number {
+  if (status.lastProbeReason === "error" || status.lastProbeReason === "not_configured") {
+    return PROBE_ERROR_INTERVAL_MS;
+  }
+  return PROBE_MIN_INTERVAL_MS;
 }
 
 export type LiveKitProbeResult = {
@@ -102,33 +131,36 @@ export async function probeLiveKitFromServer(
   if (until > now) {
     return { status: current, view: publicLinkView(current, now), probed: false, reason: "waiting_reset" };
   }
-  if (current.lastProbeAt && now - current.lastProbeAt < PROBE_MIN_INTERVAL_MS) {
+  if (current.lastProbeAt && now - current.lastProbeAt < probeIntervalMs(current)) {
     return { status: current, view: publicLinkView(current, now), probed: false, reason: "rate_limited" };
   }
   memory = { ...current, lastProbeAt: now };
   await writeKvJson(KEY, memory);
 
   if (!config.livekitUrl || !config.apiKey || !config.apiSecret || !config.room) {
-    return { status: memory, view: view(), probed: false, reason: "not_configured" };
+    const status = await rememberProbeReason("not_configured");
+    return { status, view: publicLinkView(status), probed: false, reason: "not_configured" };
   }
 
   try {
     const usable = await signalProbe(config);
     if (usable === "ok") {
-      const status = await reportLiveKitOk();
+      const status = await reportLiveKitOk("ok");
       return { status, view: publicLinkView(status), probed: true, reason: "ok" };
     }
     if (usable === "quota") {
       const status = await reportMinutesQuota(now);
       return { status, view: publicLinkView(status), probed: true, reason: "quota" };
     }
-    return { status: memory, view: view(), probed: true, reason: "error" };
+    const status = await rememberProbeReason("error");
+    return { status, view: publicLinkView(status), probed: true, reason: "error" };
   } catch (error) {
     if (isMinutesQuotaError(error)) {
       const status = await reportMinutesQuota(now);
       return { status, view: publicLinkView(status), probed: true, reason: "quota" };
     }
-    return { status: memory, view: view(), probed: true, reason: "error" };
+    const status = await rememberProbeReason("error");
+    return { status, view: publicLinkView(status), probed: true, reason: "error" };
   }
 }
 
