@@ -19,6 +19,7 @@ export type BridgeConfig = {
   sampleRate: 16000;
   frameMs: 20;
   recycleAfterZello: boolean;
+  backupWsSecret: string;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): BridgeConfig {
@@ -53,6 +54,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BridgeConfig {
     sampleRate: 16000,
     frameMs: 20,
     recycleAfterZello: env["RECYCLE_AFTER_ZELLO"]?.trim() === "1",
+    backupWsSecret: env["BACKUP_WS_SECRET"]?.trim() ?? "",
   };
 }
 

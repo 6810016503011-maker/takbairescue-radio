@@ -217,6 +217,8 @@ export function RadioPanel({
   onChannels,
   voxEnabled,
   onToggleVox,
+  transportLabel,
+  linkUp,
 }: {
   canTransmit: boolean;
   pttEnabled: boolean;
@@ -241,8 +243,10 @@ export function RadioPanel({
   onChannels: () => void;
   voxEnabled: boolean;
   onToggleVox: () => void;
+  transportLabel?: string | null;
+  linkUp?: boolean;
 }) {
-  const linked = connection === "connected";
+  const linked = linkUp ?? connection === "connected";
   const ready = pttEnabled && canTransmit;
   const speaker = transmitting
     ? `กำลังส่ง · ${callsign ?? "เครื่องนี้"}`
@@ -408,7 +412,7 @@ export function RadioPanel({
               <div>
                 <p className="text-sm font-semibold text-primary-foreground/70">สถานะเครื่อง</p>
                 <p className="mt-1 text-lg font-bold">
-                  {powered ? "เปิดใช้งานอยู่" : "ไม่ได้เปิดใช้งาน"}
+                  {powered ? (transportLabel ? `เปิดใช้งานอยู่ · ${transportLabel}` : "เปิดใช้งานอยู่") : "ไม่ได้เปิดใช้งาน"}
                 </p>
               </div>
               <div className="grid size-11 place-items-center rounded-xl bg-primary-foreground/10">
@@ -419,7 +423,7 @@ export function RadioPanel({
               <MiniStatus
                 icon={Signal}
                 title="สัญญาณวิทยุ"
-                detail={linked ? "เชื่อมต่อแล้ว" : radioConnectionLabel(connection)}
+                detail={linked ? (transportLabel ? `เชื่อมต่อแล้ว · ${transportLabel}` : "เชื่อมต่อแล้ว") : radioConnectionLabel(connection)}
               />
               <MiniStatus
                 icon={Mic}

@@ -16,6 +16,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { backupStatusLabel, useBackupChannel } from "@/hooks/use-backup-channel";
+import { chooseTransport } from "@/lib/transport-manager";
 import { useLiveKitRadio } from "@/hooks/use-livekit-radio";
 import { useAudioLevels } from "@/hooks/use-audio-levels";
 import { useHardwarePtt } from "@/hooks/use-hardware-ptt";
@@ -127,8 +128,14 @@ export function RadioConsole() {
   });
   radioCallsign.current = radio.callsign;
 
+  const transport = chooseTransport({
+    channel,
+    powered: radio.powered,
+    livekitConnected: radio.connection === "connected",
+    backupAvailable: Boolean(backupUrl && radio.sessionToken),
+  });
   const backup = useBackupChannel({
-    active: channel === "backup" && Boolean(backupUrl),
+    active: transport.useBackup,
     url: backupUrl,
     room,
     token: radio.sessionToken,
@@ -295,26 +302,29 @@ export function RadioConsole() {
       ? `ช่องไม่ว่าง · ${zello.speaker} กำลังพูด`
       : "ช่องไม่ว่าง"
     : null;
-  const panelBusy =
-    channel === "backup"
-      ? backupBusy
-      : channel === "zello"
-        ? (zelloBusy ?? radio.busyMessage)
-        : radio.busyMessage;
-  const panelPtt =
-    channel === "backup"
-      ? radio.pttEnabled && backup.busy === null
-      : channel === "zello"
-        ? radio.pttEnabled && !zello.busy
-        : radio.pttEnabled;
-  const sending = channel === "backup" ? backup.transmitting : radio.transmitting;
+  const onWsTransport = transport.useBackup;
+  const panelBusy = onWsTransport
+    ? backupBusy
+    : channel === "zello"
+      ? (zelloBusy ?? radio.busyMessage)
+      : radio.busyMessage;
+  const backupReady =
+    backup.status === "connected" ||
+    backup.status === "receiving" ||
+    backup.status === "transmitting";
+  const panelPtt = onWsTransport
+    ? (radio.powered && backupReady && backup.busy === null)
+    : channel === "zello"
+      ? radio.pttEnabled && !zello.busy
+      : radio.pttEnabled;
+  const sending = onWsTransport ? backup.transmitting : radio.transmitting;
 
   // Every PTT source (screen button, hardware key, Android shell) goes through one gate:
   // press -> start tone (max 1 s, only this device hears it, mic still closed) -> open TX;
   // release -> close TX at once. Listeners play the end tone when our EOT arrives.
   const routePttRef = useRef<(held: boolean) => void>(() => undefined);
   routePttRef.current = (held: boolean) => {
-    if (channel === "backup" && backupUrl) backup.setHeld(held);
+    if (transport.useBackup) backup.setHeld(held);
     else radio.setPttHeld(held);
   };
   const notifyPressRef = useRef<() => void>(() => undefined);
@@ -351,9 +361,9 @@ export function RadioConsole() {
   const handlePttHeld = (held: boolean) => pttGateRef.current?.setHeld(held);
   const hardwarePtt = useHardwarePtt({
     onHeld: handlePttHeld,
-    canPress: panelPtt && radio.canTransmit,
+    canPress: panelPtt && (onWsTransport || radio.canTransmit),
   });
-  const onBackup = channel === "backup" && Boolean(backupUrl);
+  const onBackup = onWsTransport;
   const meterLevels = useAudioLevels({
     enabled: radio.powered,
     txActive: sending,
@@ -494,7 +504,7 @@ export function RadioConsole() {
             {needsSetup ? <SetupBanner /> : null}
             {view === "radio" ? (
               <RadioPanel
-                canTransmit={radio.canTransmit}
+                canTransmit={onWsTransport ? panelPtt : radio.canTransmit}
                 pttEnabled={panelPtt}
                 busyMessage={panelBusy}
                 connection={radio.connection}
@@ -504,12 +514,14 @@ export function RadioConsole() {
                 activeSpeaker={radio.activeSpeaker}
                 callsign={radio.callsign}
                 statusMessage={radio.statusMessage}
+                transportLabel={radio.powered ? transport.label : null}
+                linkUp={onWsTransport ? backupReady : radio.connection === "connected"}
                 onPttHeld={handlePttHeld}
                 channel={channel}
                 backupEnabled={Boolean(backupUrl)}
                 zelloEnabled={Boolean(zelloUrl)}
                 backupStatus={
-                  channel === "backup"
+                  onWsTransport
                     ? backupStatusLabel(backup.status)
                     : channel === "zello"
                       ? zelloStatusText(zello, Boolean(zelloUrl))
