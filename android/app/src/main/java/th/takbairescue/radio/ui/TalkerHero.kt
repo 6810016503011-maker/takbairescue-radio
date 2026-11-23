@@ -7,7 +7,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -82,26 +86,36 @@ fun TalkerHero(ui: RadioUiState, onChannels: () -> Unit) {
     val clock = if (talking && started != null) formatTxClock(now - started!!) else ""
 
     Row(
-        Modifier.fillMaxWidth().height(60.dp).background(Color(0xFF111111)).padding(start = 12.dp, end = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).background(Color(0xFF111111))
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(40.dp), contentAlignment = Alignment.BottomEnd) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
-                if (!talking) {
-                    Image(painterResource(R.drawable.logo), null, Modifier.size(40.dp), contentScale = ContentScale.Crop)
-                } else {
+        Box(contentAlignment = Alignment.BottomEnd) {
+            if (!talking) {
+                Image(
+                    painterResource(R.drawable.logo_shield),
+                    contentDescription = null,
+                    modifier = Modifier.height(44.dp).aspectRatio(0.6606f),
+                    contentScale = ContentScale.Fit,
+                )
+            } else {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
                     RemoteOrInitials(photoUrl, if (zello) "Z" else initialsOf(callsign))
                 }
             }
-            Box(Modifier.size(11.dp).clip(CircleShape).background(Color.White).padding(1.5.dp)) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 1.dp).size(11.dp)
+                    .clip(CircleShape).background(Color.White).padding(1.5.dp),
+            ) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth().clip(CircleShape).background(Color(0xFF22C55E)))
             }
         }
-        Column(Modifier.weight(1f).padding(start = 10.dp, end = 8.dp)) {
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
             Text(
                 if (talking) callsign else channelName,
                 color = Color.White,
                 fontSize = 16.sp,
+                lineHeight = 22.sp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -110,6 +124,7 @@ fun TalkerHero(ui: RadioUiState, onChannels: () -> Unit) {
                 if (talking) channelName else if (!linked) "ยังไม่เชื่อมต่อ" else "เชื่อมต่อแล้ว $count คน",
                 color = Color.White.copy(alpha = 0.62f),
                 fontSize = 12.sp,
+                lineHeight = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

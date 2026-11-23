@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -58,6 +60,7 @@ import th.takbairescue.radio.BuildConfig
 import th.takbairescue.radio.MainActivity
 import th.takbairescue.radio.R
 import th.takbairescue.radio.core.ConnectionState
+import th.takbairescue.radio.core.isQuotaStatusMessage
 import th.takbairescue.radio.core.userFacingStatusMessage
 import th.takbairescue.radio.core.LevelMeter
 import th.takbairescue.radio.core.MemberRole
@@ -235,11 +238,17 @@ private fun BottomTabs(current: Screen, open: (Screen) -> Unit) {
 
 // ------------------------------------------------------------------ shared web-style pieces
 
+/** Official shield logo. Never circle-crop; keep the 0.66:1 aspect and fit the full artwork. */
+private const val LogoAspect = 0.6606f
+
 @Composable
 fun BadgeLogo(size: Dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-        Image(painterResource(R.drawable.logo), null, Modifier.size(size * 0.78f))
-    }
+    Image(
+        painterResource(R.drawable.logo_shield),
+        contentDescription = null,
+        modifier = Modifier.height(size).aspectRatio(LogoAspect),
+        contentScale = ContentScale.Fit,
+    )
 }
 
 /** Web console header: badge + organisation + page title (with an optional back arrow). */
@@ -338,8 +347,8 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(WebPrimary)) {
             CompositionLocalProvider(LocalContentColor provides OnGold) {
                 TalkerHero(ui, onChannels)
-                Column(Modifier.padding(horizontal = 22.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(
                             Modifier.height(40.dp).clip(RoundedCornerShape(50))
                                 .background(if (ui.vox) OnGold.copy(alpha = 0.12f) else Color.Transparent)
@@ -348,12 +357,12 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
                         ) {
                             Icon(Icons.Outlined.Mic, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (ui.vox) "ปิดพูดอัตโนมัติ" else "เปิดพูดอัตโนมัติ", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (ui.vox) "ปิดพูดอัตโนมัติ" else "เปิดพูดอัตโนมัติ", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Spacer(Modifier.height(12.dp))
                         PttButton(ui, ready)
                         Spacer(Modifier.height(14.dp))
-                        Column(Modifier.widthIn(max = 288.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             MeterBar("RX", ui.rx)
                             MeterBar("TX", if (ui.transmitting) ui.tx else 0.0)
                         }
@@ -367,19 +376,28 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
                                     ready -> "กดค้างไว้ขณะพูด แล้วปล่อยเมื่อพูดจบ"
                                     else -> "ปุ่มส่งเสียงจะพร้อมเมื่อเชื่อมต่อระบบวิทยุ"
                                 },
-                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = OnGold.copy(alpha = 0.8f), textAlign = TextAlign.Center,
+                                fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = OnGold.copy(alpha = 0.8f), textAlign = TextAlign.Center,
                             )
                         }
                         // Same as the web: a one-line status message under the hint, only while there is one.
-                        (userFacingStatusMessage(ui.admin, linked, ui.statusMessage) ?: ui.notice)?.let {
-                            Text(it, Modifier.padding(top = 8.dp).clickable { RadioController.clearNotice() }, fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold, color = Color(0xFF8A1F18), textAlign = TextAlign.Center)
+                        val status = userFacingStatusMessage(ui.admin, linked, ui.statusMessage)
+                            ?: ui.notice?.takeIf { ui.admin || !isQuotaStatusMessage(it) }
+                        status?.let {
+                            Text(
+                                it,
+                                Modifier.padding(top = 8.dp).clickable { RadioController.clearNotice() },
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (ThemeState.night) Color(0xFF4A120E) else Color(0xFFFFD0CB),
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
                 }
                 // 4. power button: the last thing on the screen
-                Spacer(Modifier.height(18.dp))
-                Box(Modifier.fillMaxWidth().background(OnGold.copy(alpha = 0.06f)).padding(horizontal = 10.dp, vertical = 10.dp)) {
+                Spacer(Modifier.height(16.dp))
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp)) {
                     Button(
                         { if (ui.remoteOff || !ui.wantOn) RadioController.powerOn(fromUser = true) else onPowerOff() },
                         Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
@@ -422,7 +440,7 @@ private fun PttButton(ui: RadioUiState, ready: Boolean) {
             Spacer(Modifier.height(8.dp))
             Text(
                 when { ui.transmitting -> "กำลังพูด"; ready -> "กดค้างเพื่อพูด"; busy -> "ช่องไม่ว่าง"; else -> "ยังไม่พร้อม" },
-                color = content, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp,
+                color = content, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, lineHeight = 26.sp,
             )
         }
     }
@@ -506,9 +524,9 @@ fun ChannelsScreen(ui: RadioUiState, done: () -> Unit) {
 fun LogScreen() {
     val ui by RadioController.ui.collectAsState()
     if (ui.admin) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
             PageHeading("ศูนย์สั่งการ", "แผนที่และประวัติการสื่อสารแบบเรียลไทม์สำหรับผู้ดูแล")
-            DispatchScreen()
+            DispatchScreen(Modifier.weight(1f).fillMaxWidth())
         }
         return
     }
@@ -869,20 +887,41 @@ private fun ReplayDock() {
     val clips by ReplayRecorder.clips.collectAsState()
     val playing by ReplayRecorder.playing.collectAsState()
     val active = playing != null
-    androidx.compose.material3.TextButton(
-        { if (active) ReplayRecorder.stopPlayback() else ReplayRecorder.playLatest() },
-        enabled = clips.isNotEmpty() || active,
-        modifier = Modifier.padding(top = 10.dp).height(36.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = if (active) Color(0xFF1A1406) else OnGold),
-        shape = RoundedCornerShape(50),
+    val enabled = clips.isNotEmpty() || active
+    val night = ThemeState.night
+    val bg = when {
+        active -> Color(0xFFF0C14B)
+        night -> Color(0xFF1A1406)
+        else -> Color(0xFFFBF6E8)
+    }
+    val fg = when {
+        active -> Color(0xFF1A1406)
+        night -> Color(0xFFFBF6E8)
+        else -> Color(0xFF1A1406)
+    }
+    Row(
+        Modifier
+            .padding(top = 12.dp)
+            .heightIn(min = 40.dp)
+            .background(bg, RoundedCornerShape(50))
+            .border(1.dp, if (active) Color.Transparent else fg.copy(alpha = 0.28f), RoundedCornerShape(50))
+            .clickable(enabled = enabled, onClick = {
+                if (active) ReplayRecorder.stopPlayback() else ReplayRecorder.playLatest()
+            })
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
-        Box(
-            Modifier.clip(RoundedCornerShape(50))
-                .background(if (active) Color(0xFFF0C14B) else OnGold.copy(alpha = 0.12f))
-                .border(1.dp, if (active) Color.Transparent else OnGold.copy(alpha = 0.28f), RoundedCornerShape(50))
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-        ) {
-            Text(if (active) "หยุด" else "ฟังซ้ำ", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-        }
+        val tint = fg.copy(alpha = if (enabled) 1f else 0.45f)
+        Icon(Icons.Outlined.Replay, contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (active) "หยุด" else "ฟังซ้ำ",
+            color = tint,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 15.sp,
+            lineHeight = 22.sp,
+            maxLines = 1,
+        )
     }
 }
