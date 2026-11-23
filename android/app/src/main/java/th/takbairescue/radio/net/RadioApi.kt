@@ -162,6 +162,8 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
         val req = Request.Builder().url(url)
             .header("Authorization", "Bearer $token")
             .header("Accept", "image/jpeg,image/webp,image/*;q=0.8")
+            .header("Cache-Control", "no-cache")
+            .header("Pragma", "no-cache")
             .build()
         client.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return@use null

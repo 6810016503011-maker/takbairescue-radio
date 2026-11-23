@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -27,7 +28,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val DISPATCH_UA =
-    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36 TAKBAIRESCUEPOC/1.0.11"
+    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36 TAKBAIRESCUEPOC/1.0.12"
 private const val TILE_REFERER = "https://takbairescue-radio.takbairescue.workers.dev/"
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -41,6 +42,7 @@ fun DispatchScreen(modifier: Modifier = Modifier.fillMaxSize()) {
 
     val talker = if (ui.transmitting) ui.callsign else ui.activeSpeaker
     val orientation = LocalConfiguration.current.orientation
+    val density = LocalDensity.current.density
     val night = ThemeState.night
     LaunchedEffect(talker) {
         talkStart = if (talker != null) System.currentTimeMillis() else 0L
@@ -73,12 +75,18 @@ fun DispatchScreen(modifier: Modifier = Modifier.fillMaxSize()) {
 
     AndroidView(
         modifier = modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .onSizeChanged { size ->
-                val available = size.height
-                val computed = (available * 0.60f).roundToInt().coerceIn(220, max(220, available - 200))
-                mapHeightPx = computed
-                webRef?.post { if (ready) pushChrome(webRef!!, computed) }
+                // WebView CSS px are density-independent. onSizeChanged reports physical
+                // pixels; passing those as CSS px made the map ~2-3x too tall on vivo (d≈2.75).
+                val availableCss = size.height / density
+                if (availableCss <= 0f) return@onSizeChanged
+                val computed = (availableCss * 0.52f).roundToInt()
+                    .coerceIn(240, max(240, (availableCss * 0.60f).roundToInt()))
+                if (computed != mapHeightPx) {
+                    mapHeightPx = computed
+                    webRef?.post { if (ready) pushChrome(webRef!!, computed) }
+                }
             },
         factory = { ctx ->
             WebView(ctx).apply {
@@ -118,10 +126,12 @@ fun DispatchScreen(modifier: Modifier = Modifier.fillMaxSize()) {
                     ): WebResourceResponse? {
                         val url = request?.url ?: return super.shouldInterceptRequest(view, request)
                         val host = url.host ?: return super.shouldInterceptRequest(view, request)
-                        if (!host.endsWith("tile.openstreetmap.org")) {
+                        val osm = host == "tile.openstreetmap.org" || host.endsWith(".tile.openstreetmap.org")
+                        val esri = host == "server.arcgisonline.com" || host.endsWith(".arcgisonline.com")
+                        if (!osm && !esri) {
                             return super.shouldInterceptRequest(view, request)
                         }
-                        return fetchOsmTile(url.toString()) ?: super.shouldInterceptRequest(view, request)
+                        return fetchMapTile(url.toString()) ?: super.shouldInterceptRequest(view, request)
                     }
                 }
                 loadUrl("file:///android_asset/dispatch/index.html")
@@ -132,7 +142,7 @@ fun DispatchScreen(modifier: Modifier = Modifier.fillMaxSize()) {
     )
 }
 
-private fun fetchOsmTile(url: String): WebResourceResponse? {
+private fun fetchMapTile(url: String): WebResourceResponse? {
     return try {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8_000
@@ -140,14 +150,16 @@ private fun fetchOsmTile(url: String): WebResourceResponse? {
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", DISPATCH_UA)
             setRequestProperty("Referer", TILE_REFERER)
-            setRequestProperty("Accept", "image/png,image/*;q=0.8,*/*;q=0.5")
+            setRequestProperty("Accept", "image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5")
         }
         val code = conn.responseCode
         if (code !in 200..299) {
             conn.disconnect()
             return null
         }
-        val mime = conn.contentType?.substringBefore(';')?.trim().orEmpty().ifBlank { "image/png" }
+        val mime = conn.contentType?.substringBefore(';')?.trim().orEmpty().ifBlank {
+            if (url.contains("World_Imagery") || url.contains("World_Boundaries")) "image/jpeg" else "image/png"
+        }
         WebResourceResponse(mime, null, conn.inputStream)
     } catch (_: Exception) {
         null

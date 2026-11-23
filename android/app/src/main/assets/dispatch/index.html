@@ -21,8 +21,8 @@
   }
   html.light { color-scheme: light; }
   * { box-sizing:border-box; }
-  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:"Noto Sans Thai",system-ui,sans-serif; }
-  .hud { display:flex; flex-direction:column; height:100%; min-height:100%; background:var(--bg);
+  html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-family:"Noto Sans Thai",system-ui,sans-serif; }
+  .hud { display:flex; flex-direction:column; height:100%; min-height:0; overflow:hidden; background:var(--bg);
     padding-left: max(var(--pad-x), env(safe-area-inset-left, 0px));
     padding-right: max(var(--pad-x), env(safe-area-inset-right, 0px));
     padding-bottom: 8px;
@@ -48,18 +48,22 @@
     .panel.hidden { display:flex !important; }
     .map, #map { height:100%; min-height:280px; max-height:none; }
   }
-  .map { position:relative; flex:none; height:var(--map-height); min-height:220px; border:1px solid var(--border); border-radius:1rem; overflow:hidden; background:var(--map); }
-  #map { height:100%; width:100%; min-height:220px; background:var(--map); }
+  .map { position:relative; flex:none; height:var(--map-height); min-height:240px; max-height:60vh; border:1px solid var(--border); border-radius:1rem; overflow:hidden; background:var(--map); }
+  #map { height:100%; width:100%; min-height:240px; background:var(--map); }
+  @media (orientation:landscape) and (min-width:700px) {
+    .map, #map { height:100%; min-height:280px; max-height:none; }
+  }
   .float { position:absolute; left:.6rem; right:.6rem; bottom:.6rem; z-index:500; display:flex; justify-content:flex-end; gap:.5rem; }
   button { min-height:44px; padding:0 .9rem; border-radius:.8rem; border:0; background:var(--gold); color:var(--gold-fg); font-weight:800; }
-  .side { display:flex; flex-direction:column; gap:.55rem; min-height:0; }
+  .side { display:flex; flex-direction:column; gap:.55rem; min-height:0; flex:1; overflow:hidden; }
+  .side .panel { flex:1; overflow:hidden; }
   .tabs { display:flex; gap:.4rem; }
   .tabs button { flex:1; background:transparent; color:var(--text); border:1px solid var(--border); }
   .tabs button.on { background:var(--gold); color:var(--gold-fg); border-color:transparent; }
   .panel { background:var(--panel); border:1px solid var(--border); border-radius:1rem; display:flex; flex-direction:column; min-height:0; color:var(--text); }
   .panel.hidden { display:none; }
   .panel h3 { margin:0; padding:.7rem .8rem .4rem; font-size:.95rem; font-weight:800; color:var(--text); text-transform:none; letter-spacing:0; }
-  .list { max-height:28vh; overflow:auto; padding:0 .4rem .5rem; }
+  .list { flex:1; min-height:0; max-height:none; overflow:auto; padding:0 .4rem .5rem; }
   .row { display:flex; align-items:center; gap:8px; width:100%; text-align:left; padding:.6rem .5rem; margin:0 0 2px; background:transparent; border:0; border-radius:.6rem; font:inherit; color:inherit; }
   .row time { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--muted); margin-right:.3rem; font-size:12px; }
   form { padding:.5rem .7rem .8rem; border-top:1px solid var(--border); display:grid; gap:.4rem; }
@@ -77,14 +81,24 @@
   .leaflet-control-attribution { background:var(--panel)!important; color:var(--muted)!important; font-size:10px; }
   .leaflet-control-attribution a { color:inherit!important; }
   .leaflet-control-zoom a { background:var(--panel)!important; color:var(--text)!important; border:1px solid var(--border)!important; }
-  /* Dark OSM tiles (1.0.9 style). Filter only the tile pane so pins/popups stay readable. */
+  /* Dark OSM tiles only. Satellite imagery stays unfiltered. Pins/popups stay unfiltered. */
   .leaflet-container { background:#070b14 !important; }
-  .leaflet-tile-pane {
+  .hud:not(.is-satellite) .leaflet-tile-pane {
     -webkit-filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45);
     filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45);
   }
+  .hud.is-satellite .leaflet-tile-pane,
+  .hud.is-satellite .leaflet-pane { -webkit-filter: none; filter: none; }
+  .hud.is-satellite .leaflet-container { background:#0b1a12 !important; }
   .leaflet-overlay-pane, .leaflet-marker-pane, .leaflet-tooltip-pane, .leaflet-popup-pane,
   .leaflet-control-container { -webkit-filter: none; filter: none; }
+  .layers { position:absolute; z-index:520; top:.7rem; right:.7rem; display:flex; gap:.35rem; }
+  .layers button {
+    min-width:44px; min-height:44px; padding:.45rem .85rem; border-radius:.7rem;
+    border:1px solid var(--border); background:var(--panel); color:var(--text);
+    font:600 15px/1.1 inherit; touch-action:manipulation;
+  }
+  .layers button.is-active { background:var(--gold); color:var(--gold-fg); border-color:transparent; }
 
 </style>
 </head>
@@ -94,6 +108,10 @@
   <div class="talker is-hidden" id="talker" hidden></div>
   <div class="body">
     <div class="map"><div id="map"></div>
+      <div class="layers" role="group" aria-label="ชั้นแผนที่">
+        <button type="button" id="layer-dark" class="is-active" aria-pressed="true">มืด</button>
+        <button type="button" id="layer-sat" aria-pressed="false">ดาวเทียม</button>
+      </div>
       <div class="float"><button type="button" id="goto">ไปยังผู้พูดล่าสุด</button></div>
     </div>
     <div class="side">
@@ -118,12 +136,28 @@
 <script src="leaflet.js"></script>
 <script>
   const CENTER = [6.2592, 102.0546];
+  const MAP_LAYER_KEY = "dispatch-map-layer";
+  const SAT_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+  const SAT_LABELS_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+  const SAT_ATTR = 'Tiles © <a href="https://www.esri.com/">Esri</a> — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+  let androidLockedHeight = false;
+  function viewportCss() {
+    return document.documentElement.clientHeight || window.innerHeight || 400;
+  }
+  function clampMapHeight(px) {
+    const vh = viewportCss();
+    const cap = Math.max(240, Math.round(vh * 0.60));
+    const preferred = Math.round(vh * 0.52);
+    const n = Math.round(Number(px));
+    const raw = Number.isFinite(n) && n > 0 ? n : preferred;
+    return Math.min(cap, Math.max(240, raw));
+  }
   function fallbackMapHeight() {
-    const h = Math.round((window.innerHeight || document.documentElement.clientHeight || 400) * 0.6);
-    return Math.max(220, h);
+    return clampMapHeight(0);
   }
   window.setMapHeight = function(px) {
-    const n = Math.max(220, Number(px) || fallbackMapHeight());
+    androidLockedHeight = true;
+    const n = clampMapHeight(px);
     document.documentElement.style.setProperty("--map-height", n + "px");
     requestAnimationFrame(invalidate);
     setTimeout(invalidate, 50);
@@ -142,7 +176,34 @@
     attribution: "&copy; OpenStreetMap contributors",
     maxZoom: 19
   });
-  tiles.addTo(map);
+  const satTiles = L.tileLayer(SAT_URL, { attribution: SAT_ATTR, maxZoom: 19 });
+  const satLabels = L.tileLayer(SAT_LABELS_URL, { attribution: SAT_ATTR, maxZoom: 19 });
+  function readMapLayer() {
+    try { return localStorage.getItem(MAP_LAYER_KEY) === "satellite" ? "satellite" : "dark"; }
+    catch (e) { return "dark"; }
+  }
+  function applyMapLayer(mode) {
+    const hud = document.querySelector(".hud");
+    if (hud) hud.classList.toggle("is-satellite", mode === "satellite");
+    if (mode === "satellite") {
+      if (map.hasLayer(tiles)) map.removeLayer(tiles);
+      if (!map.hasLayer(satTiles)) satTiles.addTo(map);
+      if (!map.hasLayer(satLabels)) satLabels.addTo(map);
+    } else {
+      if (map.hasLayer(satTiles)) map.removeLayer(satTiles);
+      if (map.hasLayer(satLabels)) map.removeLayer(satLabels);
+      if (!map.hasLayer(tiles)) tiles.addTo(map);
+    }
+    const darkBtn = document.getElementById("layer-dark");
+    const satBtn = document.getElementById("layer-sat");
+    if (darkBtn) { darkBtn.classList.toggle("is-active", mode === "dark"); darkBtn.setAttribute("aria-pressed", mode === "dark" ? "true" : "false"); }
+    if (satBtn) { satBtn.classList.toggle("is-active", mode === "satellite"); satBtn.setAttribute("aria-pressed", mode === "satellite" ? "true" : "false"); }
+    try { localStorage.setItem(MAP_LAYER_KEY, mode); } catch (e) {}
+    invalidate();
+  }
+  applyMapLayer(readMapLayer());
+  document.getElementById("layer-dark").onclick = function(){ applyMapLayer("dark"); };
+  document.getElementById("layer-sat").onclick = function(){ applyMapLayer("satellite"); };
   function invalidate(){ try { map.invalidateSize({animate:false}); } catch (e) {} }
   requestAnimationFrame(invalidate);
   setTimeout(invalidate, 200);
@@ -151,7 +212,9 @@
   window.mapInvalidate = invalidate;
   window.addEventListener("orientationchange", function(){ setTimeout(invalidate, 50); setTimeout(invalidate, 250); setTimeout(invalidate, 800); });
   window.addEventListener("resize", function(){
-    if (!document.documentElement.style.getPropertyValue("--map-height")) window.setMapHeight(fallbackMapHeight());
+    if (!androidLockedHeight && !document.documentElement.style.getPropertyValue("--map-height")) {
+      document.documentElement.style.setProperty("--map-height", fallbackMapHeight() + "px");
+    }
     invalidate();
   });
   const markers = {}, anns = {};

@@ -95,8 +95,9 @@ object ProfileStore {
             emergencyNote = previous?.emergencyNote ?: "",
             photoVersion = if (o.has("photoVersion")) o.optInt("photoVersion") else previous?.photoVersion ?: 0,
         )
-        _profiles.value = _profiles.value + (identity to profile)
-        if (_mine.value?.identity == identity) _mine.value = profile
+        val merged = mergePhotoVersion(profile)
+        _profiles.value = _profiles.value + (identity to merged)
+        if (_mine.value?.identity == identity) _mine.value = merged
     }
 
     suspend fun refresh(api: RadioApi, token: String) {
@@ -107,12 +108,13 @@ object ProfileStore {
         val map = LinkedHashMap<String, PublicProfile>()
         val arr = body.optJSONArray("profiles")
         if (arr != null) for (i in 0 until arr.length()) {
-            val row = parse(arr.optJSONObject(i) ?: continue)
+            val row = mergePhotoVersion(parse(arr.optJSONObject(i) ?: continue))
             map[row.identity] = row
         }
         if (mine != null) {
-            map[mine.identity] = mine
-            _mine.value = mine
+            val merged = mergePhotoVersion(mine)
+            map[merged.identity] = merged
+            _mine.value = merged
         }
         _profiles.value = map
     }
@@ -129,7 +131,16 @@ object ProfileStore {
         return Result.success(profile)
     }
 
+    /** Never let a stale poll or isolate overwrite a newer photoVersion we already hold. */
+    private fun mergePhotoVersion(incoming: PublicProfile): PublicProfile {
+        val previous = _profiles.value[incoming.identity] ?: _mine.value?.takeIf { it.identity == incoming.identity }
+        return if (previous != null && previous.photoVersion > incoming.photoVersion) {
+            incoming.copy(photoVersion = previous.photoVersion)
+        } else incoming
+    }
+
     private fun parse(o: JSONObject) = PublicProfile(
+
         identity = o.optString("identity"),
         callsign = o.optString("callsign"),
         displayName = o.optString("displayName"),
