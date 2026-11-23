@@ -172,6 +172,7 @@ object RadioController : LiveKitEngine.Listener {
         location = PttLocation(app)
         engine = LiveKitEngine(app, scope, { api() }, this)
         engine.noiseSuppression = prefs.noiseSuppression
+        engine.txTap = voxTap
         engine.setVolume(prefs.volume)
         tonePlayer = runCatching { TonePlayer(app, prefs) }.getOrNull()
         _ui.update {
@@ -762,6 +763,7 @@ object RadioController : LiveKitEngine.Listener {
         if (backup != null) return
         val ch = BackupChannel(scope, url, "${c.room}-backup", { api().backupTicket(current?.token ?: "") },
             { who -> if (who != current?.identity) playEndTone("$who:${System.currentTimeMillis() / 1200}") })
+        ch.txTap = voxTap
         backup = ch
         ch.connect()
         backupJob = scope.launch { ch.state.collect { b -> _ui.update { recompute(it.copy(backupStatus = b.status)) } } }
@@ -1030,23 +1032,42 @@ object RadioController : LiveKitEngine.Listener {
 
     // ---------------------------------------------------------------- VOX ("เปิดพูดอัตโนมัติ")
 
-    private val voxMonitor = VoxMonitor()
+    /** One VOX level for every mic path: the idle monitor, the backup capture and the WebRTC sink. */
+    private val voxMeter = th.takbairescue.radio.core.VoxLevel()
+    private val voxMonitor = VoxMonitor(voxMeter)
+    private val voxTap: (ShortArray, Int, Int) -> Unit = { samples, n, rate -> if (voxHolding) voxMeter.push(samples, n, rate) }
     private var voxJob: Job? = null
     private var voxMoment = th.takbairescue.radio.core.Vox.Moment()
-    private var voxHolding = false
+    @Volatile private var voxHolding = false
     private var voxRetryAt = 0L
+    private var voxPressedAt = 0L
+    private var voxMeterAt = 0L
+
+    /** Live mic level for the VOX settings meter (display scale 0..1, same as the PTT meter). */
+    data class VoxMeterUi(val active: Boolean = false, val level: Double = 0.0, val gate: Double = 0.0, val open: Boolean = false)
+    private val _voxMeterUi = MutableStateFlow(VoxMeterUi())
+    val voxMeterUi: StateFlow<VoxMeterUi> = _voxMeterUi
 
     fun setVox(on: Boolean) {
         prefs.vox = on
+        voxRetryAt = 0L
         _ui.update { it.copy(vox = on, statusMessage = null) }
         syncVox()
     }
 
-    /** VOX runs only while the app is on screen, the radio is connected and we are on a LiveKit channel (web: tab visible). */
+    fun setVoxSensitivity(level: String) {
+        prefs.voxSensitivity = level
+    }
+
+    /**
+     * VOX runs while the app is on screen, the radio is on and the link that PTT would use is up.
+     * 1.0.16 and older also required a LiveKit room (engine.isConnected) and a non-backup channel,
+     * so on the Render WebSocket backup (e.g. while the LiveKit minutes quota is used up) VOX
+     * never even opened the mic.
+     */
     private fun voxWanted(): Boolean {
         val st = _ui.value
-        return st.vox && uiVisible && engine.isConnected && st.connection == ConnectionState.CONNECTED &&
-            st.channel != RadioChannel.BACKUP && micGranted()
+        return st.vox && uiVisible && st.wantOn && !st.remoteOff && st.linkUp && micGranted()
     }
 
     private fun syncVox() {
@@ -1056,7 +1077,7 @@ object RadioController : LiveKitEngine.Listener {
         voxJob = scope.launch {
             while (isActive) {
                 delay(50)
-                voxTick()
+                runCatching { voxTick() }.onFailure { Log.w("RadioController", "vox", it) }
             }
         }
     }
@@ -1065,47 +1086,83 @@ object RadioController : LiveKitEngine.Listener {
         voxJob?.cancel(); voxJob = null
         voxMonitor.stop()
         voxMoment = th.takbairescue.radio.core.Vox.Moment()
+        voxMeter.reset()
+        voxMeter.adaptNoise = true
         if (voxHolding) { voxHolding = false; pttUp("vox") }
+        _voxMeterUi.value = VoxMeterUi()
+    }
+
+    private fun voxIdle(meterActive: Boolean = false) {
+        voxMoment = th.takbairescue.radio.core.Vox.Moment()
+        voxMeter.adaptNoise = true
+        if (!meterActive) _voxMeterUi.value = VoxMeterUi()
     }
 
     private fun voxTick() {
         val st = _ui.value
+        val now = System.currentTimeMillis()
         if (!voxWanted()) {
             voxMonitor.stop()
-            voxMoment = th.takbairescue.radio.core.Vox.Moment()
             if (voxHolding) { voxHolding = false; pttUp("vox") }
+            voxIdle()
             return
         }
-        // Denied / timed out / released elsewhere: start over.
-        if (voxHolding && !ptt.held) { voxHolding = false; voxMoment = th.takbairescue.radio.core.Vox.Moment() }
+        // Denied / timed out / released elsewhere: start over (and back off if it was refused at once).
+        if (voxHolding && !ptt.held) {
+            voxHolding = false
+            if (now - voxPressedAt < 1500) voxRetryAt = now + 2500
+            voxIdle()
+        }
         // Someone pressed a real PTT: VOX stays out of the way.
-        if (!voxHolding && ptt.held) { voxMonitor.stop(); voxMoment = th.takbairescue.radio.core.Vox.Moment(); return }
-        val level = if (voxHolding) engine.rawTxRms() else {
+        if (!voxHolding && ptt.held) { voxMonitor.stop(); voxIdle(); return }
+        if (!voxHolding) {
             if (!voxMonitor.isRunning) {
-                val now = System.currentTimeMillis()
                 if (now < voxRetryAt) return
                 if (!voxMonitor.start()) {
                     voxRetryAt = now + 3000
                     _ui.update { it.copy(statusMessage = "เปิดไมโครโฟนสำหรับพูดอัตโนมัติไม่ได้") }
                     return
                 }
+            } else if (!voxMonitor.nonZeroSeen && now - voxMonitor.startedAt > 4000) {
+                // The mic gives only zeros (another app or call holds it): reopen it.
+                voxMonitor.stop()
+                voxRetryAt = now + 1000
+                _ui.update { it.copy(statusMessage = "ไมโครโฟนไม่ส่งเสียงให้พูดอัตโนมัติ (แอปอื่นอาจใช้ไมค์อยู่)") }
+                return
             }
-            if (st.busyMessage != null) 0.0 else voxMonitor.level
         }
+        val fresh = now - voxMeter.lastFrameAt < 300
+        val gate = th.takbairescue.radio.core.Vox.effectiveThreshold(prefs.voxSensitivity, voxMeter.noiseFloor)
+        if (voxHolding && !fresh) {
+            // The transmit path is still opening the mic (backup waits for the server's grant,
+            // LiveKit publishes the track): keep sending for a moment instead of counting silence.
+            if (now - voxPressedAt < 3000) { publishVoxMeter(now, 0.0, gate, true); return }
+        }
+        var level = if (fresh) voxMeter.level else 0.0
+        if (!voxHolding && st.busyMessage != null) level = 0.0
         val next = th.takbairescue.radio.core.Vox.step(
-            voxMoment, System.currentTimeMillis(), level,
-            th.takbairescue.radio.core.Vox.threshold(prefs.voxSensitivity),
+            voxMoment, now, level, gate,
             canTransmit = voxHolding || st.pttEnabled,
         )
         voxMoment = next
         if (next.transmitting && !voxHolding) {
-            voxMonitor.stop() // hand the mic to WebRTC
+            voxMonitor.stop() // hand the mic to the transmit path (WebRTC or backup capture)
             voxHolding = true
+            voxMeter.adaptNoise = false
+            voxPressedAt = now
             pttDown("vox")
         } else if (!next.transmitting && voxHolding) {
             voxHolding = false
+            voxMeter.adaptNoise = true
             pttUp("vox")
         }
+        publishVoxMeter(now, level, gate, voxHolding)
+    }
+
+    private fun publishVoxMeter(now: Long, level: Double, gate: Double, open: Boolean) {
+        if (now - voxMeterAt < 100) return
+        voxMeterAt = now
+        _voxMeterUi.value = VoxMeterUi(true, th.takbairescue.radio.core.LevelMeter.rmsToDisplay(level), th.takbairescue.radio.core.LevelMeter.rmsToDisplay(gate), open)
     }
 
     fun setNoiseSuppression(on: Boolean) { prefs.noiseSuppression = on; engine.noiseSuppression = on }
