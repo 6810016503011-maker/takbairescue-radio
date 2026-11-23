@@ -2,6 +2,8 @@ package th.takbairescue.radio.ui
 
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -47,7 +49,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import th.takbairescue.radio.BuildConfig
 import th.takbairescue.radio.MainActivity
 import th.takbairescue.radio.R
@@ -62,6 +67,7 @@ import th.takbairescue.radio.core.zelloStatusText
 import th.takbairescue.radio.radio.BackupStatus
 import th.takbairescue.radio.radio.RadioController
 import th.takbairescue.radio.radio.RadioUiState
+import th.takbairescue.radio.radio.TonePlayer
 
 enum class Screen { RADIO, CHANNELS, LOG, MEMBERS, SETTINGS, PTT, READINESS, ADMIN }
 
@@ -667,7 +673,6 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
     val prefs = RadioController.prefs
     var volume by remember { mutableFloatStateOf(prefs.volume.toFloat()) }
     var noise by remember { mutableStateOf(prefs.noiseSuppression) }
-    var endTone by remember { mutableStateOf(prefs.endTone) }
     var voxSens by remember { mutableStateOf(prefs.voxSensitivity) }
     var maxTalk by remember { mutableFloatStateOf(prefs.maxTalkSeconds.toFloat()) }
     var server by remember { mutableStateOf(prefs.serverUrl) }
@@ -687,7 +692,11 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = WebBorder)
                 SwitchRow("ลดเสียงรบกวนไมโครโฟน", noise, "มีผลเมื่อเชื่อมต่อใหม่") { noise = it; RadioController.setNoiseSuppression(it) }
-                SwitchRow("เสียงจบการพูด", endTone) { endTone = it; prefs.endTone = it }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = WebBorder)
+                ToneSettingsBlock(TonePlayer.Kind.START)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = WebBorder)
+                ToneSettingsBlock(TonePlayer.Kind.END)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = WebBorder)
                 SwitchRow("พูดอัตโนมัติ (VOX)", ui.vox, "ส่งเสียงเองเมื่อไมค์ได้ยินเสียงพูด ใช้ได้ขณะเปิดแอปอยู่บนจอ") { RadioController.setVox(it) }
                 if (ui.vox) {
                     Text("ความไวไมค์", Modifier.padding(top = 4.dp), fontWeight = FontWeight.SemiBold)
@@ -729,6 +738,72 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
             Text("เวอร์ชัน ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = WebMutedFg)
         }
     }
+}
+
+/** Start / End tone controls inside ตั้งค่าวิทยุ › เสียง (same patterns as the web TonePanel). */
+@Composable
+private fun ToneSettingsBlock(kind: TonePlayer.Kind) {
+    val prefs = RadioController.prefs
+    val key = kind.name
+    val scope = rememberCoroutineScope()
+    var enabled by remember { mutableStateOf(prefs.toneEnabled(key)) }
+    var fileName by remember { mutableStateOf(prefs.toneFileName(key)) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // text, isError
+    val start = kind == TonePlayer.Kind.START
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true; message = null
+        scope.launch {
+            val error = withContext(Dispatchers.IO) {
+                RadioController.tonePlayer?.importFromUri(kind, uri) ?: "ระบบเสียงยังไม่พร้อม ลองอีกครั้ง"
+            }
+            busy = false
+            if (error == null) {
+                enabled = true
+                fileName = prefs.toneFileName(key)
+                message = "ใช้ไฟล์ ${fileName ?: ""} แล้ว" + (if (start) " · ตอนกดพูดเล่นไม่เกิน 1 วินาทีแรก" else "") to false
+            } else message = error to true
+        }
+    }
+    SwitchRow(
+        if (start) "เสียงข้อความพร้อมส่ง (Start Tone)" else "เสียงสิ้นสุดข้อความ (End Tone)",
+        enabled,
+        if (start) "ดังทุกครั้งที่กดพูด ได้ยินเฉพาะคนกด ไม่ส่งออกไปในช่อง เสียงจบแล้วค่อยเริ่มส่ง (รอไม่เกิน 1 วินาที)"
+        else "ดังในเครื่องนี้เมื่อคนอื่นพูดจบ (คนพูดเองไม่ได้ยิน ผู้ฟังได้ยิน)",
+    ) { enabled = it; prefs.setToneEnabled(key, it) }
+    Text(
+        "เสียงที่ใช้ตอนนี้ · " + (fileName ?: "เสียงเริ่มต้นของระบบ"),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp))
+            .border(1.dp, WebBorder, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+        fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+    )
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(
+            { picker.launch(arrayOf("audio/*")) }, Modifier.weight(1f), enabled = !busy,
+            shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+        ) { Text(if (busy) "กำลังบันทึก…" else "เลือก/เพิ่มไฟล์", fontSize = 13.sp, textAlign = TextAlign.Center) }
+        OutlinedButton(
+            {
+                message = null
+                val played = RadioController.tonePlayer?.play(kind, 3_000L)
+                if (played == null) message = "เล่นเสียงไม่ได้ ลองเพิ่มเสียงสื่อในเครื่องแล้วกดอีกครั้ง" to true
+                else scope.launch { delay(played.second); RadioController.tonePlayer?.stop(played.first) }
+            },
+            Modifier.weight(1f), shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+        ) { Text("▶ ฟังตัวอย่าง", fontSize = 13.sp, textAlign = TextAlign.Center) }
+        OutlinedButton(
+            {
+                RadioController.tonePlayer?.restoreDefault(kind) ?: prefs.setToneCustom(key, null)
+                fileName = null
+                message = "กลับไปใช้เสียงเริ่มต้นของระบบแล้ว" to false
+            },
+            Modifier.weight(1f), enabled = fileName != null && !busy,
+            shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+        ) { Text("คืนค่าเริ่มต้น", fontSize = 13.sp, textAlign = TextAlign.Center) }
+    }
+    Text("ไฟล์เสียงไม่เกิน 2 MB ยาวไม่เกิน 3 วินาที ถ้าไฟล์เสียหาย ระบบใช้เสียงเดิมให้เอง", fontSize = 12.sp, color = WebMutedFg)
+    message?.let { (text, isError) -> Text(text, fontSize = 13.sp, color = if (isError) WebRed else WebGold) }
 }
 
 @Composable
