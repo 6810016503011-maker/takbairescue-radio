@@ -53,3 +53,26 @@ export function jwtSecondsLeft(token: string, nowSeconds = Math.floor(Date.now()
     return 0;
   }
 }
+
+export const RADIO_UNUSABLE_MESSAGE = "ยังเชื่อมต่อวิทยุไม่ได้ กำลังลองใหม่...";
+
+export function isQuotaStatusMessage(message: string | null | undefined): boolean {
+  return Boolean(message && message.includes("โควตา"));
+}
+
+/** Normal users should not see quota / transport diagnostics while any path works. */
+export function userFacingStatusMessage(input: {
+  isAdmin: boolean;
+  linkUp: boolean;
+  statusMessage: string | null | undefined;
+}): string | null {
+  const message = input.statusMessage ?? null;
+  if (input.linkUp) return input.isAdmin ? message : null;
+  if (input.isAdmin) return message ?? RADIO_UNUSABLE_MESSAGE;
+  if (message && !isQuotaStatusMessage(message)) return message;
+  return RADIO_UNUSABLE_MESSAGE;
+}
+
+export function isFatalAuthError(error: string | undefined): boolean {
+  return error === "banned" || error === "unauthorized" || error === "invalid_request";
+}

@@ -20,6 +20,12 @@ import {
 } from "@/lib/radio-auth.server";
 import { getRadioRepository, radioKvHealth } from "@/lib/radio-repository";
 import { SESSION_TTL_MS } from "@/lib/radio-types";
+import {
+  publicLinkView,
+  readLinkStatus,
+  reportLiveKitOk,
+  reportMinutesQuota,
+} from "@/lib/radio-link-status.server";
 
 export const SESSION_COOKIE = "radio_session";
 
@@ -32,7 +38,16 @@ export function rejectMethod(allow: string): Response {
   return methodNotAllowed(allow);
 }
 
-export async function handleRadioHealth(_request: Request): Promise<Response> {
+export async function handleRadioHealth(request: Request): Promise<Response> {
+  if (request.method === "POST") {
+    const payload = await readJsonBody(request, 4_096);
+    if (!isResponse(payload)) {
+      const record = asRecord(payload);
+      const event = record ? stringField(record, "event") : "";
+      if (event === "minutes_quota") await reportMinutesQuota();
+      if (event === "livekit_ok") await reportLiveKitOk();
+    }
+  }
   let configured = false;
   let room = "";
   let livekitHost = "";
@@ -50,7 +65,9 @@ export async function handleRadioHealth(_request: Request): Promise<Response> {
     console.error("health config read failed", error);
   }
   const bridge = await probeBridge(process.env["ZELLO_BRIDGE_URL"] ?? "");
+  const link = publicLinkView(await readLinkStatus());
   const minutesQuota =
+    link.minutesQuota ||
     bridge.livekitError === "minutes_quota" ||
     /minutes limit exceeded|connection minutes/i.test(String(bridge.livekitError ?? ""));
   return jsonResponse(
@@ -63,6 +80,8 @@ export async function handleRadioHealth(_request: Request): Promise<Response> {
       kv: radioKvHealth(),
       bridge,
       minutesQuota,
+      preferBackup: minutesQuota || link.preferBackup,
+      quotaUntil: link.quotaUntil,
     },
     200,
   );
@@ -121,7 +140,8 @@ export async function handleRadioSetup(request: Request): Promise<Response> {
 async function setupStatus(): Promise<Response> {
   const state = await getRadioRepository().read();
   const config = resolveEffectiveConfig(state);
-  return jsonResponse(publicSetupView(config), 200);
+  const link = publicLinkView(await readLinkStatus());
+  return jsonResponse({ ...publicSetupView(config), ...link }, 200);
 }
 
 async function saveSetup(request: Request): Promise<Response> {

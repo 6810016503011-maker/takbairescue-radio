@@ -65,24 +65,30 @@ export async function logoutRadioSession(session: string): Promise<void> {
 const SESSION_KEY = "rescue-radio-session";
 
 export function rememberSession(session: string | undefined): void {
-  if (typeof sessionStorage === "undefined" || !session) return;
-  sessionStorage.setItem(SESSION_KEY, session);
-  clearLegacySession();
+  if (!session) return;
+  if (typeof localStorage !== "undefined") localStorage.setItem(SESSION_KEY, session);
+  if (typeof sessionStorage !== "undefined") sessionStorage.setItem(SESSION_KEY, session);
 }
 
 export function readRememberedSession(): string {
-  if (typeof sessionStorage === "undefined") return "";
-  return sessionStorage.getItem(SESSION_KEY) ?? "";
+  if (typeof sessionStorage !== "undefined") {
+    const fromSession = sessionStorage.getItem(SESSION_KEY);
+    if (fromSession) return fromSession;
+  }
+  if (typeof localStorage !== "undefined") return localStorage.getItem(SESSION_KEY) ?? "";
+  return "";
 }
 
 export function forgetSession(): void {
   if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(SESSION_KEY);
-  clearLegacySession();
+  if (typeof localStorage !== "undefined") {
+    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem("rescue-radio-access-code");
+  }
 }
 
 function clearLegacySession(): void {
   if (typeof localStorage === "undefined") return;
-  localStorage.removeItem(SESSION_KEY);
   localStorage.removeItem("rescue-radio-access-code");
 }
 

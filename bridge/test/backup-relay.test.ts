@@ -40,7 +40,10 @@ async function listen(): Promise<{ url: string; close: () => Promise<void>; rela
   return {
     url: `ws://127.0.0.1:${address.port}/room/${ROOM}`,
     relay,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close: () => new Promise((resolve) => {
+      server.close(() => resolve());
+      setTimeout(resolve, 500);
+    }),
   };
 }
 
@@ -63,6 +66,18 @@ function nextMessage(ws: WebSocket, timeoutMs = 2000): Promise<{ text?: string; 
   });
 }
 
+async function nextTyped(ws: WebSocket, type: string, timeoutMs = 2000): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const message = await nextMessage(ws, Math.max(200, deadline - Date.now()));
+    if (message.bin) continue;
+    const body = JSON.parse(message.text ?? "{}") as Record<string, unknown>;
+    if (body.type === type) return body;
+  }
+  throw new Error(`timeout waiting for ${type}`);
+}
+
+
 describe("backup ticket and mu-law", () => {
   it("round-trips a sample through mu-law with limited error", () => {
     const original = 12345;
@@ -76,13 +91,13 @@ describe("backup websocket relay", () => {
     const { url, close } = await listen();
     try {
       const bad = await connect(url);
-      const denied = nextMessage(bad);
+      const denied = nextTyped(bad, "deny");
       bad.send(JSON.stringify({ type: "auth", ticket: "not-a-ticket" }));
-      assert.equal(JSON.parse((await denied).text ?? "{}").type, "deny");
+      assert.equal((await denied).type, "deny");
       const good = await connect(url);
-      const ok = nextMessage(good);
+      const ok = nextTyped(good, "ok");
       good.send(JSON.stringify({ type: "auth", ticket: ticket("สมชาย") }));
-      assert.equal(JSON.parse((await ok).text ?? "{}").type, "ok");
+      assert.equal((await ok).type, "ok");
       good.close();
     } finally {
       await close();
@@ -96,16 +111,16 @@ describe("backup websocket relay", () => {
       const b = await connect(url);
       a.send(JSON.stringify({ type: "auth", ticket: ticket("อาสา") }));
       b.send(JSON.stringify({ type: "auth", ticket: ticket("สมชาย") }));
-      assert.equal(JSON.parse((await nextMessage(a)).text ?? "{}").type, "ok");
-      assert.equal(JSON.parse((await nextMessage(b)).text ?? "{}").type, "ok");
+      assert.equal((await nextTyped(a, "ok")).type, "ok");
+      assert.equal((await nextTyped(b, "ok")).type, "ok");
 
-      const grant = nextMessage(a);
+      const grant = nextTyped(a, "grant");
       a.send(JSON.stringify({ type: "ptt", down: true }));
-      assert.equal(JSON.parse((await grant).text ?? "{}").type, "grant");
+      assert.equal((await grant).type, "grant");
 
-      const busy = nextMessage(b);
+      const busy = nextTyped(b, "busy");
       b.send(JSON.stringify({ type: "ptt", down: true }));
-      const busyBody = JSON.parse((await busy).text ?? "{}") as { type?: string; holder?: string };
+      const busyBody = (await busy) as { type?: string; holder?: string };
       assert.equal(busyBody.type, "busy");
       assert.equal(busyBody.holder, "อาสา");
 
@@ -119,9 +134,9 @@ describe("backup websocket relay", () => {
       assert.equal(decoded?.length, BACKUP_FRAME_SAMPLES);
       assert.equal(decoded?.[0], mulaw[0]);
 
-      const ended = nextMessage(b);
+      const ended = nextTyped(b, "end");
       a.send(JSON.stringify({ type: "ptt", down: false }));
-      const endBody = JSON.parse((await ended).text ?? "{}") as { type?: string; identity?: string };
+      const endBody = (await ended) as { type?: string; identity?: string };
       assert.equal(endBody.type, "end");
       assert.equal(endBody.identity, "อาสา");
       a.close();
@@ -130,4 +145,45 @@ describe("backup websocket relay", () => {
       await close();
     }
   });
+
+  it("sends a roster so each client sees the other, and answers ping", async () => {
+    const { url, close, relay } = await listen();
+    try {
+      relay.setLinkPresence(true, "Zello");
+      const a = await connect(url);
+      const b = await connect(url);
+      const needed = ["Zello", "สมชาย", "อาสา"];
+      const collectRoster = (ws: WebSocket) =>
+        new Promise<string[]>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("roster timeout")), 2000);
+          const onMsg = (data: WebSocket.RawData, isBinary: boolean) => {
+            if (isBinary) return;
+            const body = JSON.parse(data.toString()) as { type?: string; members?: { identity: string }[] };
+            if (body.type !== "roster") return;
+            const names = (body.members ?? []).map((m) => m.identity);
+            if (needed.every((n) => names.includes(n))) {
+              clearTimeout(timer);
+              ws.off("message", onMsg);
+              resolve(names.sort());
+            }
+          };
+          ws.on("message", onMsg);
+        });
+      const gotA = collectRoster(a);
+      const gotB = collectRoster(b);
+      a.send(JSON.stringify({ type: "auth", ticket: ticket("อาสา") }));
+      b.send(JSON.stringify({ type: "auth", ticket: ticket("สมชาย") }));
+      const namesA = await gotA;
+      const namesB = await gotB;
+      assert.deepEqual(namesA, [...needed].sort());
+      assert.deepEqual(namesB, namesA);
+      a.send(JSON.stringify({ type: "ping" }));
+      assert.equal((await nextTyped(a, "pong")).type, "pong");
+      a.close();
+      b.close();
+    } finally {
+      await close();
+    }
+  });
+
 });

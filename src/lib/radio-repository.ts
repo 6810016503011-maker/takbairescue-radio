@@ -221,3 +221,29 @@ function normalizeState(value: unknown): RadioState {
     sharedCodeEnabled: record.sharedCodeEnabled !== false,
   };
 }
+
+
+export async function readKvJson(key: string): Promise<unknown | null> {
+  const kv = kvNamespaceFromContext(requestBlobsContext);
+  if (!kv) return null;
+  try {
+    const value = await kv.get(key, "json");
+    return value ?? null;
+  } catch (error) {
+    lastKvReadError = classifyKvError(error);
+    return null;
+  }
+}
+
+export async function writeKvJson(key: string, value: unknown): Promise<boolean> {
+  const kv = kvNamespaceFromContext(requestBlobsContext);
+  if (!kv) return false;
+  try {
+    await kv.put(key, JSON.stringify(value));
+    lastKvWriteError = null;
+    return true;
+  } catch (error) {
+    lastKvWriteError = classifyKvError(error);
+    return false;
+  }
+}

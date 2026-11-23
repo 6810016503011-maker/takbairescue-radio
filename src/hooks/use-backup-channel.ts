@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
-import { BackupChannel, type BackupStatus } from "@/lib/backup-channel";
+import { BackupChannel, type BackupRosterMember, type BackupStatus } from "@/lib/backup-channel";
+import type { RadioMember, RadioMemberRole } from "@/hooks/use-livekit-radio";
 
 export function useBackupChannel(input: {
   active: boolean;
@@ -13,6 +14,7 @@ export function useBackupChannel(input: {
   const [busy, setBusy] = useState<string | null>(null);
   const [transmitting, setTransmitting] = useState(false);
   const [levels, setLevels] = useState({ tx: 0, rx: 0 });
+  const [members, setMembers] = useState<RadioMember[]>([]);
   const channelRef = useRef<BackupChannel | null>(null);
   const endedRef = useRef(input.onEnded);
   endedRef.current = input.onEnded;
@@ -25,6 +27,7 @@ export function useBackupChannel(input: {
       setBusy(null);
       setLevels({ tx: 0, rx: 0 });
       setStatus("idle");
+      setMembers([]);
       return;
     }
     const channel = new BackupChannel({
@@ -48,6 +51,18 @@ export function useBackupChannel(input: {
       onBusy: setBusy,
       onEnded: (identity) => endedRef.current(identity),
       onLevels: setLevels,
+      onRoster: (list: BackupRosterMember[]) => {
+        setMembers(
+          list
+            .filter((row) => row && typeof row.identity === "string" && row.identity)
+            .map((row) => ({
+              identity: row.identity,
+              status: row.status === "talking" ? "talking" as const : "online" as const,
+              memberRole: (row.role === "admin" || row.role === "zello" ? row.role : "user") as RadioMemberRole,
+            }))
+            .sort((left, right) => left.identity.localeCompare(right.identity)),
+        );
+      },
     });
     channelRef.current = channel;
     channel.connect();
@@ -65,6 +80,7 @@ export function useBackupChannel(input: {
     busy,
     transmitting,
     levels,
+    members,
     setHeld(held: boolean) {
       channelRef.current?.setHeld(held);
     },

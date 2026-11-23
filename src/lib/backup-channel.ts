@@ -1,10 +1,17 @@
 export type BackupStatus =
   "idle" | "connecting" | "connected" | "receiving" | "transmitting" | "disconnected";
 
+export type BackupRosterMember = {
+  identity: string;
+  role?: "user" | "admin" | "zello" | string;
+  status?: "online" | "talking" | string;
+};
+
 type ControlMessage = {
   type?: string;
   holder?: string;
   identity?: string;
+  members?: BackupRosterMember[];
 };
 
 const FRAME_SAMPLES = 160;
@@ -29,8 +36,11 @@ export class BackupChannel {
       onBusy: (holder: string | null) => void;
       onEnded: (identity: string) => void;
       onLevels: (levels: { tx: number; rx: number }) => void;
+      onRoster?: (members: BackupRosterMember[]) => void;
     },
   ) {}
+
+  private heartbeat: ReturnType<typeof setInterval> | null = null;
 
   connect(): void {
     this.closed = false;
@@ -43,6 +53,7 @@ export class BackupChannel {
     this.stopMic();
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
+    this.stopHeartbeat();
     this.socket?.close();
     this.socket = null;
     this.playback?.close();
@@ -50,6 +61,7 @@ export class BackupChannel {
     this.options.onStatus("idle");
     this.options.onBusy(null);
     this.options.onLevels({ tx: 0, rx: 0 });
+    this.options.onRoster?.([]);
   }
 
   prime(): void {
@@ -88,6 +100,8 @@ export class BackupChannel {
     socket.onclose = () => {
       if (socket !== this.socket || this.closed) return;
       this.stopMic();
+      this.stopHeartbeat();
+      this.options.onRoster?.([]);
       this.options.onStatus("disconnected");
       const delay = Math.min(8000, 500 * 2 ** this.attempt);
       this.attempt += 1;
@@ -115,8 +129,14 @@ export class BackupChannel {
     if (message.type === "ok") {
       this.attempt = 0;
       this.options.onStatus(this.transmitting ? "transmitting" : "connected");
+      this.startHeartbeat();
       return;
     }
+    if (message.type === "roster" && Array.isArray(message.members)) {
+      this.options.onRoster?.(message.members);
+      return;
+    }
+    if (message.type === "pong") return;
     if (message.type === "deny") {
       this.socket?.close();
       return;
@@ -192,6 +212,16 @@ export class BackupChannel {
 
   private send(message: unknown): void {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeat = setInterval(() => this.send({ type: "ping" }), 15_000);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat = null;
   }
 }
 
