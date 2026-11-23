@@ -95,7 +95,9 @@ class PttArbiter(
 /** Endless reconnect backoff: 1, 2, 4, 8, 15, 30, 30, 30 ... seconds. */
 object ReconnectPolicy {
     private val steps = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
-    fun delayFor(attempt: Int): Long = steps[attempt.coerceIn(0, steps.size - 1)]
+    const val QUOTA_DELAY_MS = 15 * 60_000L
+    fun delayFor(attempt: Int, quotaExceeded: Boolean = false): Long =
+        if (quotaExceeded) QUOTA_DELAY_MS else steps[attempt.coerceIn(0, steps.size - 1)]
 
     /** Backup channel keeps the web rule: 0.5 s doubling, max 8 s. */
     fun backupDelay(attempt: Int): Long = minOf(8_000L, 500L * (1L shl attempt.coerceIn(0, 10)))

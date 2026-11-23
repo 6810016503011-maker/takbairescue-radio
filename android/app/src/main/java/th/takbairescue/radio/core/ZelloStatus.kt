@@ -65,3 +65,19 @@ fun normalizeCallsign(input: String): String? {
     val trimmed = input.trim().replace(Regex("\\s+"), " ")
     return if (CALLSIGN.matches(trimmed)) trimmed else null
 }
+
+
+const val MINUTES_QUOTA_MESSAGE = "โควตาเสียงหลักของเดือนนี้เต็มแล้ว ระบบจะใช้ได้อีกครั้งวันที่ 1 ของเดือนหน้า"
+const val CONNECT_FAILED_MESSAGE = "เชื่อมต่อระบบวิทยุไม่สำเร็จ"
+const val LINK_LOST_MESSAGE = "การเชื่อมต่อวิทยุขาด"
+const val RECONNECTING_MESSAGE = "กำลังเชื่อมต่อวิทยุใหม่..."
+
+private val QUOTA = Regex("429|too many requests|minutes limit exceeded|connection minutes", RegexOption.IGNORE_CASE)
+
+fun isMinutesQuotaError(error: String?): Boolean = error?.let { QUOTA.containsMatchIn(it) } == true
+
+fun connectErrorMessage(error: String?): String =
+    if (isMinutesQuotaError(error)) MINUTES_QUOTA_MESSAGE else CONNECT_FAILED_MESSAGE
+
+fun disconnectErrorMessage(error: String?): String =
+    if (isMinutesQuotaError(error)) MINUTES_QUOTA_MESSAGE else LINK_LOST_MESSAGE
