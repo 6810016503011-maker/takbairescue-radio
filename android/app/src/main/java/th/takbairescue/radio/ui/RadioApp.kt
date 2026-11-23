@@ -67,11 +67,13 @@ import th.takbairescue.radio.core.channelCopy
 import th.takbairescue.radio.core.connectionLabel
 import th.takbairescue.radio.core.zelloStatusText
 import th.takbairescue.radio.radio.BackupStatus
+import th.takbairescue.radio.radio.ProfileStore
 import th.takbairescue.radio.radio.RadioController
+import th.takbairescue.radio.dispatch.ReplayRecorder
 import th.takbairescue.radio.radio.RadioUiState
 import th.takbairescue.radio.radio.TonePlayer
 
-enum class Screen { RADIO, CHANNELS, LOG, MEMBERS, SETTINGS, PTT, READINESS, ADMIN }
+enum class Screen { RADIO, CHANNELS, LOG, MEMBERS, PROFILE, SETTINGS, PTT, READINESS, ADMIN }
 
 private const val ORG = "มูลนิธิเซิ่งหมู่ธารน้ำใจ · เขตตากใบ"
 
@@ -100,7 +102,7 @@ fun RadioApp(activity: MainActivity) {
         var confirmOff by activity.confirmOff
         var showAlert by remember { mutableStateOf(false) }
         val showLogin = !ui.wantOn && screen == Screen.RADIO
-        BackHandler(enabled = screen in setOf(Screen.CHANNELS, Screen.LOG, Screen.MEMBERS, Screen.SETTINGS, Screen.PTT, Screen.ADMIN)) {
+        BackHandler(enabled = screen in setOf(Screen.CHANNELS, Screen.LOG, Screen.MEMBERS, Screen.PROFILE, Screen.SETTINGS, Screen.PTT, Screen.ADMIN)) {
             screen = if (screen == Screen.PTT || screen == Screen.ADMIN) Screen.SETTINGS else Screen.RADIO
         }
         Surface(Modifier.fillMaxSize(), color = WebBackground, contentColor = WebForeground) {
@@ -123,6 +125,7 @@ fun RadioApp(activity: MainActivity) {
                                 Screen.CHANNELS -> ChannelsScreen(ui) { screen = Screen.RADIO }
                                 Screen.LOG -> LogScreen()
                                 Screen.MEMBERS -> MembersScreen(ui)
+                                Screen.PROFILE -> ProfileScreen(ui)
                                 Screen.SETTINGS -> SettingsScreen(ui, activity, open = { screen = it })
                                 else -> RadioScreen(ui, onChannels = { screen = Screen.CHANNELS }, onPowerOff = { confirmOff = true })
                             }
@@ -140,6 +143,16 @@ fun RadioApp(activity: MainActivity) {
                 title = { Text("ช่องทางฉุกเฉินยังไม่พร้อม", fontWeight = FontWeight.Bold) },
                 text = { Text("ระบบรับแจ้งเหตุและส่งสัญญาณฉุกเฉินยังไม่ได้เชื่อมต่อ กรุณาใช้ช่องทางฉุกเฉินของหน่วยงานที่ใช้งานได้จริงในขณะนี้", color = WebMutedFg) },
                 confirmButton = { TextButton({ showAlert = false }) { Text("รับทราบ", color = WebForeground, fontWeight = FontWeight.SemiBold) } },
+            )
+        }
+        ui.announcement?.let { item ->
+            AlertDialog(
+                onDismissRequest = { },
+                containerColor = WebCard,
+                icon = { Icon(Icons.Outlined.Notifications, null, tint = if (item.priority) WebRed else WebGold) },
+                title = { Text(if (item.priority) "ประกาศด่วน" else "ประกาศ", fontWeight = FontWeight.Bold) },
+                text = { Text(item.text, color = WebForeground) },
+                confirmButton = { TextButton({ RadioController.ackAnnouncement() }) { Text("รับทราบ", color = WebForeground, fontWeight = FontWeight.SemiBold) } },
             )
         }
         if (confirmOff && ui.wantOn) {
@@ -172,6 +185,7 @@ private fun ConsoleHeader(title: String, ui: RadioUiState, current: Screen, open
                         )
                     }
                     HorizontalDivider(color = WebBorder)
+                    MenuLink(Icons.Default.Person, "โปรไฟล์ของฉัน") { menu = false; open(Screen.PROFILE) }
                     MenuLink(Icons.Default.Keyboard, "PTT ขั้นสูง") { menu = false; open(Screen.PTT) }
                     MenuLink(Icons.Default.BatteryChargingFull, "ตรวจความพร้อม") { menu = false; open(Screen.READINESS) }
                     if (ui.admin) MenuLink(Icons.Default.AdminPanelSettings, "ผู้ดูแล") { menu = false; open(Screen.ADMIN) }
@@ -309,12 +323,6 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
     val linked = ui.linkUp || ui.connection == ConnectionState.CONNECTED
     val ready = ui.pttEnabled
     val copy = channelCopy(ui.channel)
-    val speaker = when {
-        ui.transmitting -> "กำลังส่ง · ${ui.callsign ?: "เครื่องนี้"}"
-        ui.activeSpeaker != null -> "กำลังพูด · ${ui.activeSpeaker}"
-        linked -> "ไม่มีผู้พูด"
-        else -> "ยังไม่มีข้อมูลผู้พูด"
-    }
     val ctx = LocalContext.current
     val checks = readiness(ctx)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)) {
@@ -364,13 +372,12 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
                                 },
                                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                             )
-                            Spacer(Modifier.width(20.dp))
-                            Text(speaker, fontSize = 14.sp, color = OnGold.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     HorizontalDivider(color = OnGold.copy(alpha = 0.15f))
+                    TalkerHero(ui)
                     // 3. VOX toggle, PTT, meters, hint
-                    Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(
                             Modifier.height(40.dp).clip(RoundedCornerShape(50))
                                 .background(if (ui.vox) OnGold.copy(alpha = 0.12f) else Color.Transparent)
@@ -388,6 +395,7 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
                             MeterBar("RX", ui.rx)
                             MeterBar("TX", if (ui.transmitting) ui.tx else 0.0)
                         }
+                        ReplayDock()
                         Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.Lock, null, Modifier.size(16.dp), tint = OnGold.copy(alpha = 0.8f))
                             Spacer(Modifier.width(8.dp))
@@ -534,6 +542,14 @@ fun ChannelsScreen(ui: RadioUiState, done: () -> Unit) {
 
 @Composable
 fun LogScreen() {
+    val ui by RadioController.ui.collectAsState()
+    if (ui.admin) {
+        Column(Modifier.fillMaxSize()) {
+            PageHeading("ศูนย์สั่งการ", "แผนที่และประวัติการสื่อสารแบบเรียลไทม์สำหรับผู้ดูแล")
+            DispatchScreen()
+        }
+        return
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         PageHeading("บันทึกการสื่อสาร", "ติดตามเวลา ผู้ส่ง ช่องสื่อสาร และสถานะเหตุการณ์")
         WebPanel {
@@ -663,8 +679,21 @@ fun MembersScreen(ui: RadioUiState) {
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val profile = ProfileStore.get(m.identity)
+                        val title = when {
+                            m.role == MemberRole.ZELLO -> m.identity.removePrefix("zello:")
+                            profile != null && profile.callsign.isNotBlank() ->
+                                if (profile.displayName.isNotBlank() && profile.displayName != profile.callsign)
+                                    "${profile.callsign} · ${profile.displayName}"
+                                else profile.callsign
+                            else -> m.identity
+                        }
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(WebGold.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                            Text((if (m.role == MemberRole.ZELLO) "Z" else (profile?.callsign ?: m.identity).take(2)).uppercase(), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(m.identity + if (m.isLocal) " (คุณ)" else "", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                            Text(title + if (m.isLocal) " (คุณ)" else "", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                             Text(m.role.label, fontSize = 13.sp, color = if (m.role == MemberRole.ADMIN) WebGold else WebMutedFg)
                         }
                         val (label, color) = when (m.status) {
@@ -730,6 +759,7 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
             }
             Spacer(Modifier.height(14.dp))
             WebPanel {
+                SettingsLink(Icons.Default.Person, "โปรไฟล์ของฉัน", "รูป ชื่อเรียก และข้อมูลฉุกเฉิน") { open(Screen.PROFILE) }
                 SettingsLink(Icons.Default.Keyboard, "PTT ขั้นสูง", "ปุ่มข้างเครื่อง / บลูทูธ / USB / หูฟัง") { open(Screen.PTT) }
                 SettingsLink(Icons.Default.BatteryChargingFull, "ตรวจความพร้อม", "สิทธิ์ แบตเตอรี่ และคู่มือ vivo/ยี่ห้ออื่น") { open(Screen.READINESS) }
                 if (ui.admin) SettingsLink(Icons.Default.AdminPanelSettings, "ผู้ดูแล", "นำออก / สั่งปิด-เปิดวิทยุ") { open(Screen.ADMIN) }
@@ -864,6 +894,52 @@ fun AdminScreen(ui: RadioUiState, back: () -> Unit) {
                             TextButton({ scope.launch { result = RadioController.adminPower(m.identity, true) } }) { Text("เปิดวิทยุ") }
                             TextButton({ scope.launch { result = RadioController.adminKick(m.identity) } }) { Text("นำออก", color = RescueRed) }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ReplayDock() {
+    val clips by ReplayRecorder.clips.collectAsState()
+    val playing by ReplayRecorder.playing.collectAsState()
+    val tz = java.util.TimeZone.getTimeZone("Asia/Bangkok")
+    val fmt = remember {
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("th", "TH")).apply { timeZone = tz }
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(top = 16.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0x59070B14))
+            .border(1.dp, Color(0x38F0C14B), RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("ฟังซ้ำ", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = OnGold)
+            Button(
+                { if (playing != null) ReplayRecorder.stopPlayback() else ReplayRecorder.playLatest() },
+                enabled = clips.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF0C14B), contentColor = Color(0xFF1A1406)),
+            ) { Text(if (playing != null) "หยุด" else "ฟังซ้ำ", fontWeight = FontWeight.ExtraBold) }
+        }
+        if (clips.isEmpty()) {
+            Text("ยังไม่มีรายการที่รับได้ในเครื่องนี้", Modifier.padding(top = 8.dp), fontSize = 13.sp, color = OnGold.copy(alpha = 0.8f))
+        } else {
+            Spacer(Modifier.height(8.dp))
+            clips.forEach { clip ->
+                val active = playing == clip.id
+                OutlinedButton(
+                    { if (active) ReplayRecorder.stopPlayback() else ReplayRecorder.play(clip.id) },
+                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = OnGold),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (active) Color(0xFFF0C14B) else OnGold.copy(alpha = 0.2f)),
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${fmt.format(java.util.Date(clip.startedAt))} — ${clip.speaker}", fontSize = 13.sp)
+                        Text("${ReplayRecorder.formatDuration(clip.durationMs)} · ${if (active) "กำลังเล่น" else "เล่น"}", fontSize = 13.sp)
                     }
                 }
             }

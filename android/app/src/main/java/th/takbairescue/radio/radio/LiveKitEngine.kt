@@ -46,6 +46,7 @@ import th.takbairescue.radio.core.mapLiveKitConnection
 import th.takbairescue.radio.core.memberRoleOf
 import th.takbairescue.radio.net.PowerCommand
 import th.takbairescue.radio.net.RadioApi
+import th.takbairescue.radio.dispatch.ReplayRecorder
 import th.takbairescue.radio.net.TokenResult
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
@@ -214,6 +215,11 @@ class LiveKitEngine(
         if (notify) listener.onLinkLost()
     }
 
+    fun publishDispatch(bytes: ByteArray) {
+        val r = room ?: return
+        scope.launch { runCatching { r.localParticipant.publishData(bytes, DataPublishReliability.RELIABLE, "dispatch") } }
+    }
+
     fun setPtt(held: Boolean) {
         pttHeld = held
         micKick.trySend(Unit)
@@ -244,7 +250,13 @@ class LiveKitEngine(
             is RoomEvent.Reconnected -> publish(liveKitState = "connected")
             is RoomEvent.TrackSubscribed -> {
                 val t = event.track
-                if (t is RemoteAudioTrack) attachRx(t)
+                if (t is RemoteAudioTrack) {
+                    attachRx(t)
+                    if (event.participant !== r.localParticipant) {
+                        ReplayRecorder.notifyLiveReceive(true)
+                        ReplayRecorder.start(event.participant.identity?.value ?: "ไม่ทราบชื่อ")
+                    }
+                }
             }
             is RoomEvent.TrackUnsubscribed -> {
                 val t = event.track
@@ -268,6 +280,14 @@ class LiveKitEngine(
 
     private fun onData(r: Room, event: RoomEvent.DataReceived) {
         val topic = event.topic
+        if (topic == "dispatch") {
+            runCatching {
+                val o = org.json.JSONObject(String(event.data, Charsets.UTF_8))
+                val kind = o.optString("t").ifEmpty { o.optString("type") }
+                if (kind == "announce") RadioController.offerAnnouncement(o)
+            }
+            return
+        }
         if (topic == "control") {
             // Only the server (no participant) may send control commands; users can publish data too.
             if (event.participant != null) return
@@ -285,6 +305,8 @@ class LiveKitEngine(
 
     private fun ended(who: String?, txId: String?) {
         if (who == null || who == identity) return
+        ReplayRecorder.end()
+        ReplayRecorder.notifyLiveReceive(false)
         _state.update { if (it.activeSpeaker == who) it.copy(activeSpeaker = null) else it }
         listener.onRemoteEnded(who, txId)
     }
@@ -384,8 +406,12 @@ class LiveKitEngine(
 
     private fun attachRx(track: RemoteAudioTrack) {
         if (rxSinks.containsKey(track)) return
-        val sink = AudioTrackSink { data: ByteBuffer, _, _, channels, frames, _ ->
+        val sink = AudioTrackSink { data: ByteBuffer, _, sampleRate, channels, frames, _ ->
+            val pos = data.position()
             rxLevels[track] = LevelMeter.rmsPcm16(data, frames, channels) to System.currentTimeMillis()
+            data.position(pos)
+            ReplayRecorder.pushFromByteBuffer(data, frames, channels, sampleRate)
+            data.position(pos)
         }
         rxSinks[track] = sink
         runCatching { track.addSink(sink) }

@@ -110,6 +110,9 @@ fun ReadinessScreen(activity: MainActivity, done: () -> Unit) {
         Text("ทำให้วิทยุรับเสียงได้ต่อเนื่องแม้กด Home ล็อกจอ หรือจอดับ (แบบ Zello)", fontSize = 13.sp, color = Color.Gray)
         Spacer(Modifier.height(8.dp))
         CheckRow("ไมโครโฟน", "ไม่อนุญาตก็ฟังได้อย่างเดียว", checks.mic) { activity.requestPermission(Manifest.permission.RECORD_AUDIO) { tick++ } }
+        CheckRow("📍 ตำแหน่งที่ตั้ง — อนุญาต", "ใช้เฉพาะตอนกดพูด ไม่ติดตามเบื้องหลัง · ไม่อนุญาตก็พูดได้ แต่ไม่มีหมุด", checks.location) {
+            activity.requestPermission(Manifest.permission.ACCESS_FINE_LOCATION) { tick++ }
+        }
         if (Build.VERSION.SDK_INT >= 33) CheckRow("การแจ้งเตือน", "จำเป็นสำหรับแจ้งเตือนค้างตอนวิทยุเปิด", checks.notifications) {
             activity.requestPermission(Manifest.permission.POST_NOTIFICATIONS) { tick++ }
         }
@@ -157,7 +160,7 @@ private fun CheckRow(title: String, sub: String, ok: Boolean, optional: Boolean 
 }
 
 data class Readiness(val mic: Boolean, val notifications: Boolean, val bluetooth: Boolean, val battery: Boolean,
-                     val backgroundRestricted: Boolean, val accessibility: Boolean)
+                     val backgroundRestricted: Boolean, val accessibility: Boolean, val location: Boolean)
 
 fun readiness(ctx: Context): Readiness {
     fun granted(p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
@@ -170,6 +173,7 @@ fun readiness(ctx: Context): Readiness {
         battery = pm.isIgnoringBatteryOptimizations(ctx.packageName),
         backgroundRestricted = Build.VERSION.SDK_INT >= 28 && am.isBackgroundRestricted,
         accessibility = PttAccessibilityService.enabled,
+        location = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION),
     )
 }
 

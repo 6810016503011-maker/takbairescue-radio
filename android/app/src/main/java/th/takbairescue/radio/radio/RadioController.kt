@@ -24,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
 import th.takbairescue.radio.Prefs
 import th.takbairescue.radio.core.ConnectionState
@@ -51,6 +52,15 @@ import th.takbairescue.radio.net.ApiResult
 import th.takbairescue.radio.net.PowerCommand
 import th.takbairescue.radio.net.RadioApi
 import th.takbairescue.radio.net.TokenResult
+import th.takbairescue.radio.dispatch.PttLocation
+
+data class PendingAnnouncement(
+    val id: String,
+    val from: String,
+    val text: String,
+    val priority: Boolean,
+    val at: String,
+)
 
 /** Everything the screens and the notification show. */
 data class RadioUiState(
@@ -83,6 +93,7 @@ data class RadioUiState(
     val transportLabel: String? = null,
     val useBackup: Boolean = false,
     val linkUp: Boolean = false,
+    val announcement: PendingAnnouncement? = null,
 )
 
 /**
@@ -95,6 +106,9 @@ object RadioController : LiveKitEngine.Listener {
     private const val TAG = "RadioController"
     private const val MIC_DENIED = "ไม่ได้รับอนุญาตให้ใช้ไมโครโฟน จึงรับฟังได้อย่างเดียว"
     private lateinit var app: Context
+    private lateinit var location: PttLocation
+    private var transmissionId = ""
+    @Volatile private var lastDispatch: JSONObject? = null
     lateinit var prefs: Prefs
         private set
     private val crashHandler = CoroutineExceptionHandler { _, e -> CrashLog.record(e, fatal = false, where = "RadioController") }
@@ -115,6 +129,7 @@ object RadioController : LiveKitEngine.Listener {
     private var zelloJob: Job? = null
     private var controlPollJob: Job? = null
     private var tickJob: Job? = null
+    private var inboxJob: Job? = null
     @Volatile var uiVisible = false
         set(v) { field = v; syncZelloPolling(); syncVox() }
     private val heard = LinkedHashSet<String>()
@@ -149,6 +164,7 @@ object RadioController : LiveKitEngine.Listener {
         app = context.applicationContext
         prefs = Prefs(app)
         ptt = PttArbiter(prefs.maxTalkSeconds * 1000L, onHeldChanged = { held, reason -> onPttHeld(held, reason) })
+        location = PttLocation(app)
         engine = LiveKitEngine(app, scope, { api() }, this)
         engine.noiseSuppression = prefs.noiseSuppression
         engine.setVolume(prefs.volume)
@@ -224,7 +240,7 @@ object RadioController : LiveKitEngine.Listener {
     }
 
     private fun stopEverything() {
-        reconnectJob?.cancel(); refreshJob?.cancel(); controlPollJob?.cancel(); tickJob?.cancel(); setupPollJob?.cancel()
+        reconnectJob?.cancel(); refreshJob?.cancel(); controlPollJob?.cancel(); tickJob?.cancel(); setupPollJob?.cancel(); inboxJob?.cancel()
         livekitSince = 0L; promotingLiveKit = false
         ptt.releaseAll("power-off")
         stopBackup()
@@ -269,6 +285,7 @@ object RadioController : LiveKitEngine.Listener {
         loadSetup()
         startSessionRefresh()
         startTick()
+        startInbox()
         checkControl()
         startSetupPoll()
         syncBackupTransport()
@@ -383,6 +400,77 @@ object RadioController : LiveKitEngine.Listener {
         }
     }
 
+    private fun startInbox() {
+        inboxJob?.cancel()
+        inboxJob = scope.launch {
+            while (isActive) {
+                refreshInbox()
+                delay(3_000)
+            }
+        }
+    }
+
+    private suspend fun refreshInbox() {
+        val token = current?.token ?: return
+        runCatching { ProfileStore.refresh(api(), token) }
+        val body = api().getDispatch(token) ?: return
+        lastDispatch = body
+        val me = current?.identity
+        val arr = body.optJSONArray("announcements") ?: JSONArray()
+        var pending: PendingAnnouncement? = null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val acks = o.optJSONArray("acks")
+            val already = (0 until (acks?.length() ?: 0)).any {
+                acks?.optJSONObject(it)?.optString("identity") == me
+            }
+            if (!already) {
+                pending = PendingAnnouncement(
+                    id = o.optString("id"),
+                    from = o.optString("from"),
+                    text = o.optString("text"),
+                    priority = o.optBoolean("priority"),
+                    at = o.optString("at"),
+                )
+                break
+            }
+        }
+        val prev = _ui.value.announcement
+        if (pending != null && pending.id != prev?.id) {
+            RadioService.notifyAnnouncement(app, pending)
+        }
+        if (prev?.id != pending?.id) _ui.update { it.copy(announcement = pending) }
+    }
+
+    fun offerAnnouncement(payload: JSONObject) {
+        val id = payload.optString("id")
+        if (id.isEmpty()) return
+        val me = current?.identity
+        if (me != null && me == payload.optString("from")) return
+        val pending = PendingAnnouncement(
+            id = id,
+            from = payload.optString("from"),
+            text = payload.optString("text"),
+            priority = payload.optBoolean("priority"),
+            at = payload.optString("at"),
+        )
+        if (_ui.value.announcement?.id == id) return
+        RadioService.notifyAnnouncement(app, pending)
+        _ui.update { it.copy(announcement = pending) }
+    }
+
+    fun ackAnnouncement() {
+        val item = _ui.value.announcement ?: return
+        val token = current?.token ?: return
+        _ui.update { it.copy(announcement = null) }
+        scope.launch { api().ackAnnouncement(token, item.id) }
+    }
+
+    suspend fun saveProfile(fields: Map<String, Any?>): Result<th.takbairescue.radio.radio.PublicProfile> {
+        val token = current?.token ?: return Result.failure(IllegalStateException("auth"))
+        return ProfileStore.save(api(), token, fields)
+    }
+
     private fun startTick() {
         tickJob?.cancel()
         tickJob = scope.launch {
@@ -459,6 +547,92 @@ object RadioController : LiveKitEngine.Listener {
 
     private fun routePtt(held: Boolean) {
         if (useBackupTransport()) backup?.setHeld(held) else engine.setPtt(held)
+        val token = current?.token
+        val identity = current?.identity
+        val channel = if (useBackupTransport()) "backup" else "main"
+        if (!held) location.onHeld(false) {}
+        if (token.isNullOrEmpty() || identity.isNullOrEmpty()) return
+        if (held) {
+            transmissionId = "tx-${System.currentTimeMillis()}"
+            scope.launch {
+                runCatching {
+                    api().postDispatch(token, "talk", mapOf("phase" to "start", "channel" to channel, "transmissionId" to transmissionId))
+                }
+            }
+            location.onHeld(true) { fix -> sendLoc(identity, token, channel, fix) }
+        } else {
+            val id = transmissionId
+            scope.launch {
+                runCatching {
+                    api().postDispatch(token, "talk", mapOf("phase" to "end", "channel" to channel, "transmissionId" to id))
+                }
+            }
+        }
+    }
+
+    private fun sendLoc(identity: String, token: String, channel: String, fix: PttLocation.Fix) {
+        val payload = JSONObject()
+            .put("t", "loc").put("type", "loc").put("i", identity).put("identity", identity)
+            .put("lat", fix.lat).put("lng", fix.lng).put("down", true).put("ch", channel).put("id", transmissionId)
+        if (useBackupTransport()) backup?.sendControl(payload)
+        else engine.publishDispatch(payload.toString().toByteArray(Charsets.UTF_8))
+        val id = transmissionId
+        scope.launch {
+            runCatching {
+                api().postDispatch(token, "position", mapOf(
+                    "channel" to channel, "transmissionId" to id, "lat" to fix.lat, "lng" to fix.lng,
+                ))
+            }
+        }
+    }
+
+    suspend fun dispatchSnapshot(talkStart: Long): String {
+        val token = current?.token
+        if (!token.isNullOrEmpty()) {
+            lastDispatch = api().getDispatch(token) ?: lastDispatch
+        }
+        val ui = _ui.value
+        val talker = if (ui.transmitting) ui.callsign else ui.activeSpeaker
+        val tx = if (!talker.isNullOrEmpty() && talkStart > 0) {
+            val sec = ((System.currentTimeMillis() - talkStart) / 1000L).toInt().coerceAtLeast(0)
+            String.format("%02d:%02d", sec / 60, sec % 60)
+        } else "00:00"
+        val live = JSONObject()
+            .put("online", ui.linkUp)
+            .put("count", ui.members.size)
+            .put("talker", talker ?: "")
+            .put("channel", if (ui.useBackup) "ช่องสำรอง" else "ช่องหลัก")
+            .put("tx", tx)
+            .put("transmitting", ui.transmitting)
+        val stored = lastDispatch
+        val state = JSONObject()
+            .put("positions", stored?.optJSONObject("positions") ?: JSONObject())
+            .put("history", stored?.optJSONArray("history") ?: JSONArray())
+            .put("announcements", stored?.optJSONArray("announcements") ?: JSONArray())
+        return JSONObject().put("state", state).put("live", live).toString()
+    }
+
+    fun sendAnnouncement(text: String, priority: Boolean, lat: Double?, lng: Double?) {
+        val token = current?.token ?: return
+        val identity = current?.identity ?: return
+        if (text.isBlank() || !_ui.value.admin) return
+        scope.launch {
+            val fields = mutableMapOf<String, Any?>("text" to text.trim(), "priority" to priority)
+            if (lat != null && lng != null) { fields["lat"] = lat; fields["lng"] = lng }
+            val res = api().postDispatch(token, "announce", fields) ?: return@launch
+            val ann = res.optJSONObject("announcement") ?: return@launch
+            val payload = JSONObject()
+                .put("t", "announce").put("type", "announce")
+                .put("id", ann.optString("id"))
+                .put("from", ann.optString("from", identity))
+                .put("text", ann.optString("text", text.trim()))
+                .put("priority", ann.optBoolean("priority", priority))
+                .put("at", ann.optString("at"))
+            if (ann.has("lat") && !ann.isNull("lat")) payload.put("lat", ann.optDouble("lat"))
+            if (ann.has("lng") && !ann.isNull("lng")) payload.put("lng", ann.optDouble("lng"))
+            if (useBackupTransport()) backup?.sendControl(payload)
+            else engine.publishDispatch(payload.toString().toByteArray(Charsets.UTF_8))
+        }
     }
 
     override fun onFloorDenied(holder: String?) {

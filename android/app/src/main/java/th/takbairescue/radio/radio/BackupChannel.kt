@@ -24,6 +24,7 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import th.takbairescue.radio.core.LevelMeter
+import th.takbairescue.radio.dispatch.ReplayRecorder
 import th.takbairescue.radio.core.MuLaw
 import th.takbairescue.radio.core.MemberRole
 import th.takbairescue.radio.core.MemberStatus
@@ -85,6 +86,8 @@ class BackupChannel(
         _state.value = BackupState()
     }
 
+    fun sendControl(o: JSONObject) { send(o) }
+
     fun setHeld(held: Boolean) {
         wantMic = held
         if (held) {
@@ -136,23 +139,34 @@ class BackupChannel(
             "grant" -> if (!wantMic) send(JSONObject().put("type", "ptt").put("down", false)) else startMic()
             "busy" -> {
                 wantMic = false; stopMic()
-                _state.update { it.copy(busy = m.optString("holder"), status = BackupStatus.CONNECTED) }
+                val holder = m.optString("holder")
+                _state.update { it.copy(busy = holder, status = BackupStatus.CONNECTED) }
+                if (holder.isNotEmpty()) {
+                    ReplayRecorder.notifyLiveReceive(true)
+                    ReplayRecorder.start(holder, 8000)
+                }
             }
             "end" -> {
                 val who = m.optString("identity")
                 if (who.isNotEmpty()) {
+                    ReplayRecorder.end()
+                    ReplayRecorder.notifyLiveReceive(false)
                     _state.update { it.copy(busy = null, status = if (transmitting) it.status else BackupStatus.CONNECTED) }
                     onEnded(who)
                 }
             }
+            "loc" -> Unit
+            "announce" -> RadioController.offerAnnouncement(m)
             "roster" -> _state.update { it.copy(members = parseRoster(m)) }
         }
+        if (m.optString("t") == "announce" && m.optString("type") != "announce") RadioController.offerAnnouncement(m)
     }
 
     private fun onAudio(data: ByteArray) {
         val pcm = MuLaw.decodeFrame(data) ?: return
         val p = playback ?: Playback().also { playback = it }
         p.play(pcm)
+        if (!transmitting) ReplayRecorder.pushPcm16(pcm, 8000)
         rxLevel = LevelMeter.smoothLevel(rxLevel, LevelMeter.rmsToDisplay(MuLaw.frameRms(pcm)))
         val now = System.currentTimeMillis()
         if (now - lastMeterAt >= 200) {

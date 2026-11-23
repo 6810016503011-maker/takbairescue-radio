@@ -121,6 +121,29 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
         return ApiResult.Err(o.optString("error").ifEmpty { "unavailable" }, status)
     }
 
+    suspend fun postDispatch(token: String, event: String, fields: Map<String, Any?> = emptyMap()): JSONObject? {
+        val body = JSONObject().put("token", token).put("event", event)
+        fields.forEach { (k, v) -> if (v != null) body.put(k, v) }
+        return runCatching { post("/api/radio-dispatch", body).second }.getOrNull()
+    }
+
+    suspend fun getDispatch(token: String): JSONObject? = runCatching {
+        get("$base/api/radio-dispatch?token=" + java.net.URLEncoder.encode(token, "UTF-8"))
+    }.getOrNull()
+
+    suspend fun getProfiles(token: String): JSONObject? = runCatching {
+        get("$base/api/radio-profile?all=1&token=" + java.net.URLEncoder.encode(token, "UTF-8"))
+    }.getOrNull()
+
+    suspend fun updateProfile(token: String, fields: Map<String, Any?> = emptyMap()): JSONObject? {
+        val body = JSONObject().put("token", token).put("event", "update")
+        fields.forEach { (k, v) -> if (v != null) body.put(k, v) }
+        return runCatching { post("/api/radio-profile", body).second }.getOrNull()
+    }
+
+    suspend fun ackAnnouncement(token: String, announcementId: String): JSONObject? =
+        postDispatch(token, "ack", mapOf("announcementId" to announcementId))
+
     private suspend fun post(path: String, body: JSONObject): Pair<Int, JSONObject?> = postAbs(base + path, body)
 
     private suspend fun postAbs(url: String, body: JSONObject): Pair<Int, JSONObject?> = withContext(Dispatchers.IO) {

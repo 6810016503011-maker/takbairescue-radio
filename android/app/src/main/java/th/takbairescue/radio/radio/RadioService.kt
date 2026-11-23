@@ -14,7 +14,9 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
+import android.media.AudioAttributes
 import android.os.Build
+import android.provider.Settings
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
@@ -233,6 +235,7 @@ class RadioService : Service() {
         private const val TAG = "RadioService"
         const val CHANNEL_RADIO = "radio"
         const val CHANNEL_ALERT = "radio-alert"
+        const val CHANNEL_ANNOUNCE = "radio-announce"
         const val NOTIFICATION_ID = 7
         const val ACTION_PTT_TOGGLE = "th.takbairescue.radio.PTT_TOGGLE"
         const val ACTION_STOP = "th.takbairescue.radio.STOP"
@@ -271,6 +274,40 @@ class RadioService : Service() {
                 setShowBadge(false); description = "แจ้งเตือนค้างขณะเปิดวิทยุ"
             })
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERT, "แจ้งเตือนวิทยุ", NotificationManager.IMPORTANCE_HIGH))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_ANNOUNCE, "ประกาศด่วน", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "ประกาศจากผู้ดูแล แม้หน้าจอปิดอยู่"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 400, 200, 400, 200, 400)
+                setSound(
+                    Settings.System.DEFAULT_NOTIFICATION_URI,
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            })
+        }
+
+        fun notifyAnnouncement(context: Context, item: PendingAnnouncement) {
+            createChannels(context)
+            val open = PendingIntent.getActivity(
+                context, 11,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val n = NotificationCompat.Builder(context, CHANNEL_ANNOUNCE)
+                .setSmallIcon(R.drawable.ic_stat_radio)
+                .setContentTitle(if (item.priority) "ประกาศด่วน" else "ประกาศ")
+                .setContentText(item.text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(item.text))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+                .build()
+            runCatching { (context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(21, n) }
         }
 
         /** Boot / refused start: Android 15 blocks mic/media FGS from BOOT_COMPLETED, so ask for one tap. */
