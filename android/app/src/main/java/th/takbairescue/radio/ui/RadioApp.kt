@@ -1,5 +1,8 @@
 package th.takbairescue.radio.ui
 
+import android.content.Intent
+import android.net.Uri
+
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -305,6 +308,22 @@ fun SwitchRow(label: String, value: Boolean, sub: String? = null, onChange: (Boo
 }
 
 @Composable
+fun UpdateCard(version: String, url: String) {
+    val ctx = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(14.dp))
+            .background(WebWarning.copy(alpha = 0.15f)).border(1.dp, WebWarning.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+            .clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+            .padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Info, null, tint = WebWarning); Spacer(Modifier.width(8.dp))
+        Text("มีแอปเวอร์ชันใหม่ $version — แตะเพื่อดาวน์โหลด", Modifier.weight(1f), fontSize = 14.sp)
+        IconButton({ RadioController.dismissUpdate() }) { Icon(Icons.Default.Close, "ปิด") }
+    }
+}
+
+@Composable
 fun NoticeCard(text: String) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(14.dp))
@@ -334,6 +353,9 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
     val ctx = LocalContext.current
     val checks = readiness(ctx)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)) {
+        if (ui.updateVersion != null && ui.updateUrl != null) {
+            UpdateCard(ui.updateVersion!!, ui.updateUrl!!)
+        }
         if (ui.wantOn && (!checks.battery || checks.backgroundRestricted)) {
             Text(
                 "วิทยุอาจถูกปิดตอนพักหน้าจอ แตะเพื่อตั้งค่าให้ทำงานต่อเนื่อง (ยกเว้นแบตเตอรี่ / ไม่จำกัดพื้นหลัง)",
@@ -598,6 +620,7 @@ fun LoginScreen(ui: RadioUiState, activity: MainActivity) {
         WebHeader("วิทยุ", back = null)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
             ui.notice?.let { NoticeCard(it) }
+            if (ui.updateVersion != null && ui.updateUrl != null) UpdateCard(ui.updateVersion!!, ui.updateUrl!!)
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color.White).padding(20.dp)) {
                 BadgeLogo(60.dp)
                 Spacer(Modifier.height(14.dp))
@@ -767,6 +790,13 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
                 TextButton({ prefs.serverUrl = server }) { Text("บันทึกเซิร์ฟเวอร์") }
             } else Text("เซิร์ฟเวอร์: ${prefs.serverUrl}", fontSize = 12.sp, color = WebMutedFg)
             Text("เวอร์ชัน ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = WebMutedFg)
+            if (ui.updateVersion != null && ui.updateUrl != null) {
+                val ctx = LocalContext.current
+                val url = ui.updateUrl!!
+                TextButton({ runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) {
+                    Text("ดาวน์โหลดเวอร์ชัน ${ui.updateVersion}", fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 }
