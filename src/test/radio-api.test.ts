@@ -176,10 +176,16 @@ describe("api methods and radio session", () => {
       fromEnv: boolean;
       configured: boolean;
       backupUrl: string;
+      backupFallbackUrl: string | null;
+      preferBackup?: boolean;
+      transport?: string;
     };
     expect(body.fromEnv).toBe(true);
     expect(body.configured).toBe(true);
-    expect(body.backupUrl).toBe("wss://backup.example.test");
+    expect(body.backupUrl).toBe("ws://radio.test");
+    expect(body.backupFallbackUrl).toBe("wss://backup.example.test");
+    expect(body.preferBackup).toBe(true);
+    expect(body.transport).toBe("websocket");
     expect(JSON.stringify(body)).not.toContain("unit-test-secret-value");
     expect(JSON.stringify(body)).not.toContain("team-code");
 

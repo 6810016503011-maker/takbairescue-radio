@@ -74,7 +74,9 @@ describe("POST /api/health mutations", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as { error?: string };
     expect(body.error).toBe("unauthorized");
-    expect(publicLinkView(await readLinkStatus()).preferBackup).toBe(false);
+    const stored = await readLinkStatus();
+    expect(stored.preferBackup).toBe(false);
+    expect(publicLinkView(stored).preferBackup).toBe(true);
   });
 
   it("lets an authenticated member report minutes_quota", async () => {
@@ -107,7 +109,9 @@ describe("POST /api/health mutations", () => {
     expect(response.status).toBe(403);
     const body = (await response.json()) as { error?: string };
     expect(body.error).toBe("forbidden");
-    expect(publicLinkView(await readLinkStatus()).preferBackup).toBe(false);
+    const stored = await readLinkStatus();
+    expect(stored.preferBackup).toBe(false);
+    expect(publicLinkView(stored).preferBackup).toBe(true);
   });
 
   it("keeps GET /api/health public", async () => {

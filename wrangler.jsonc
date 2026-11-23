@@ -17,6 +17,20 @@
   "observability": {
     "enabled": true
   },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "RADIO_ROOM",
+        "class_name": "RadioRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-radio-room",
+      "new_sqlite_classes": ["RadioRoom"]
+    }
+  ],
   "kv_namespaces": [
     {
       "binding": "RADIO_STATE",
