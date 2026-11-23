@@ -52,16 +52,17 @@ export function TalkerHero(props: {
 
   return (
     <div className={`talker-banner${talking ? " is-live" : " is-idle"}`} role="status" aria-live="polite">
-      <div className={`talker-banner__avatar${talking ? " is-live" : ""}${zello ? " is-zello" : ""}`}>
-        {talking && photo ? (
-          <img src={photo} alt="" />
-        ) : talking ? (
-          <span>{zello ? "Z" : initials}</span>
-        ) : (
-          <img src="/logo-128.webp?v=2" alt="" />
-        )}
-        <i className="talker-banner__dot" aria-hidden="true" />
-      </div>
+      {talking ? (
+        <div className={`talker-banner__avatar is-live${zello ? " is-zello" : ""}`}>
+          {photo ? <img src={photo} alt="" /> : <span>{zello ? "Z" : initials}</span>}
+          <i className="talker-banner__dot" aria-hidden="true" />
+        </div>
+      ) : (
+        <div className="talker-banner__logo">
+          <img src="/logo-128.webp?v=3" srcSet="/logo-128.webp?v=3 1x, /logo-256.webp?v=3 2x, /logo-512.webp?v=3 3x" alt="" />
+          <i className="talker-banner__dot" aria-hidden="true" />
+        </div>
+      )}
       <div className="talker-banner__text">
         <div className="talker-banner__title">{talking ? callsign : props.channelName}</div>
         <div className="talker-banner__sub">

@@ -169,6 +169,10 @@ export function DispatchCenter(props: DispatchCenterProps) {
         setPin({ lat: event.latlng.lat, lng: event.latlng.lng });
       });
       const invalidate = () => {
+        const root = containerRef.current?.closest(".dispatch-hud") as HTMLElement | null;
+        const viewport = window.visualViewport?.height || window.innerHeight || 0;
+        const px = Math.max(240, Math.round(viewport * 0.55));
+        root?.style.setProperty("--map-height", `${px}px`);
         map?.invalidateSize({ animate: false });
       };
       requestAnimationFrame(invalidate);

@@ -574,10 +574,10 @@ export function RadioConsole() {
                   {menuOpen ? <X /> : <Menu />}
                 </Button>
                 <img
-                  src="/logo-128.webp?v=2"
-                  srcSet="/logo-128.webp?v=2 1x, /logo-256.webp?v=2 2x, /logo-512.webp?v=2 3x"
+                  src="/logo-128.webp?v=3"
+                  srcSet="/logo-128.webp?v=3 1x, /logo-256.webp?v=3 2x, /logo-512.webp?v=3 3x"
                   alt=""
-                  className="size-10 shrink-0 rounded-xl bg-white object-contain lg:hidden"
+                  className="h-10 w-auto shrink-0 object-contain lg:hidden"
                 />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-medium text-muted-foreground sm:text-sm">
@@ -636,7 +636,7 @@ export function RadioConsole() {
             ) : null}
           </header>
           <main
-            className={`mx-auto max-w-[1120px] px-4 sm:px-6 xl:px-10 ${view === "radio" ? "pb-24 pt-3 lg:pb-10 lg:pt-8" : "pb-28 pt-6 sm:pt-8 lg:pb-10"}`}
+            className={`mx-auto max-w-[1120px] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(1.5rem,env(safe-area-inset-left,0px))] sm:pr-[max(1.5rem,env(safe-area-inset-right,0px))] xl:pl-[max(2.5rem,env(safe-area-inset-left,0px))] xl:pr-[max(2.5rem,env(safe-area-inset-right,0px))] ${view === "radio" ? "pb-24 pt-3 lg:pb-10 lg:pt-8" : "pb-28 pt-6 sm:pt-8 lg:pb-10"}`}
           >
             {needsSetup ? <SetupBanner /> : null}
             <AnnounceInbox token={radio.sessionToken} identity={radio.callsign} />
@@ -827,10 +827,10 @@ function BrandBlock() {
   return (
     <div className="flex items-center gap-3 px-2">
       <img
-        src="/logo-128.webp?v=2"
-        srcSet="/logo-128.webp?v=2 1x, /logo-256.webp?v=2 2x, /logo-512.webp?v=2 3x"
+        src="/logo-128.webp?v=3"
+        srcSet="/logo-128.webp?v=3 1x, /logo-256.webp?v=3 2x, /logo-512.webp?v=3 3x"
         alt="ตรามูลนิธิเซิ่งหมู่ธารน้ำใจ"
-        className="size-12 shrink-0 rounded-2xl bg-white object-contain"
+        className="h-12 w-auto shrink-0 object-contain"
       />
       <div className="min-w-0">
         <p className="text-xs font-semibold text-primary-foreground/70">ช่องสื่อสารภายใน</p>
