@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/>
+<title>ศูนย์สั่งการ</title>
+<link rel="stylesheet" href="leaflet.css"/>
+<style>
+  :root { --bg:#070b14; --panel:rgba(8,14,28,.82); --gold:#f0c14b; --gold-dim:rgba(240,193,75,.28); --red:#ff4d3a; --cyan:#3dffc5; --text:#f4f1e8; --muted:rgba(244,241,232,.68); }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:"Noto Sans Thai",system-ui,sans-serif; }
+  .hud { display:flex; flex-direction:column; min-height:100%; background:
+    repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(240,193,75,.025) 3px,rgba(240,193,75,.025) 4px),
+    radial-gradient(900px 400px at 50% -10%,rgba(240,193,75,.12),transparent 55%), var(--bg); }
+  .status { display:flex; flex-wrap:wrap; gap:.5rem .8rem; padding:.65rem .8rem; font-weight:700; font-size:13px;
+    background:rgba(7,11,20,.9); border-bottom:1px solid var(--gold-dim); }
+  .dot { width:.7rem; height:.7rem; border-radius:99px; background:var(--cyan); box-shadow:0 0 10px var(--cyan); display:inline-block; }
+  .dot.down { background:var(--red); box-shadow:0 0 10px var(--red); }
+  .timer { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--gold); text-shadow:0 0 10px rgba(240,193,75,.5); }
+  .talker { margin:.6rem .7rem 0; padding:.7rem .85rem; border-radius:1rem; display:flex; justify-content:space-between; gap:.5rem; align-items:center;
+    background:linear-gradient(90deg,rgba(255,77,58,.22),rgba(8,14,28,.7)); border:1px solid rgba(255,77,58,.45); }
+  .talker b { font-size:1.25rem; }
+  .body { display:flex; flex-direction:column; flex:1; padding:.6rem; gap:.6rem; }
+  @media (min-width:800px) { .body { flex-direction:row; } .side { width:320px; flex:none; } }
+  .map { position:relative; flex:1; min-height:52vh; border:1px solid var(--gold-dim); border-radius:1rem; overflow:hidden; }
+  #map { height:100%; min-height:52vh; background:#0b101b; }
+  .float { position:absolute; left:.6rem; right:.6rem; bottom:.6rem; z-index:500; display:flex; justify-content:space-between; gap:.5rem; align-items:flex-end; }
+  button { min-height:44px; padding:0 .9rem; border-radius:.8rem; border:1px solid var(--gold-dim); background:var(--panel); color:var(--text); font-weight:700; }
+  .side { display:flex; flex-direction:column; gap:.6rem; }
+  .panel { background:var(--panel); border:1px solid var(--gold-dim); border-radius:1rem; backdrop-filter:blur(12px); }
+  .panel h3 { margin:0; padding:.7rem .8rem .4rem; font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; color:var(--gold); }
+  .list { max-height:220px; overflow:auto; padding:0 .4rem .5rem; }
+  .row { display:block; width:100%; text-align:left; padding:.6rem .5rem; margin:0 0 2px; background:transparent; border:0; border-radius:.6rem; font:inherit; color:inherit; }
+  .row time { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--gold); margin-right:.3rem; }
+  form { padding:.5rem .7rem .8rem; border-top:1px solid var(--gold-dim); display:grid; gap:.4rem; }
+  textarea { width:100%; min-height:72px; border-radius:.7rem; border:1px solid var(--gold-dim); background:rgba(7,11,20,.7); color:var(--text); font:inherit; padding:.6rem; }
+  label { display:flex; align-items:center; gap:.4rem; font-size:.92rem; }
+  .priority { color:#ffd0cb; }
+  .marker { position:relative; width:18px; height:18px; }
+  .marker i { position:absolute; inset:3px; border-radius:99px; background:var(--gold); border:2px solid #fff3c4; box-shadow:0 0 10px var(--gold); }
+  .marker.talk i { background:var(--red); border-color:#ffd0cb; box-shadow:0 0 14px var(--red); }
+  .marker.ann i { background:#7ab8ff; box-shadow:0 0 10px #7ab8ff; }
+  .marker span { position:absolute; left:22px; top:-6px; white-space:nowrap; padding:2px 7px; border-radius:6px; background:rgba(7,11,20,.86); border:1px solid var(--gold-dim); font-size:11px; font-weight:700; }
+  .pulse { position:absolute; inset:-8px; border-radius:99px; border:2px solid var(--red); animation:p 1.4s ease-out infinite; }
+  @keyframes p { from{transform:scale(.7);opacity:.7} to{transform:scale(1.8);opacity:0} }
+  .leaflet-control-attribution { background:rgba(7,11,20,.75)!important; color:var(--muted)!important; font-size:10px; }
+  .leaflet-control-attribution a { color:var(--gold)!important; }
+  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45); }
+  #map.leaflet-container { background:#070b14; }
+  .leaflet-control-zoom a { background:rgba(8,14,28,.88)!important; color:#f0c14b!important; border:1px solid rgba(240,193,75,.35)!important; }
+</style>
+</head>
+<body>
+<div class="hud">
+  <div class="status" id="status"></div>
+  <div class="talker" id="talker" hidden></div>
+  <div class="body">
+    <div class="map"><div id="map"></div>
+      <div class="float"><button type="button" id="goto">🎙️ ไปยังผู้พูดล่าสุด</button></div>
+    </div>
+    <div class="side">
+      <div class="panel"><h3>ประวัติการสื่อสาร</h3><div class="list" id="history"></div></div>
+      <div class="panel">
+        <h3>ประกาศ</h3>
+        <div class="list" id="announcements"></div>
+        <form id="announce">
+          <textarea id="text" maxlength="500" placeholder="พิมพ์ประกาศถึงสมาชิก…" required></textarea>
+          <label><input type="checkbox" id="priority"/> ด่วน (priority)</label>
+          <label><input type="checkbox" id="pin"/> ปักหมุดบนแผนที่ <span id="pinlab"></span></label>
+          <button type="submit">ส่งประกาศ</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="leaflet.js"></script>
+<script>
+  const CENTER = [6.2592, 102.0546];
+  const map = L.map("map").setView(CENTER, 13);
+  const tiles = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "&copy; OpenStreetMap contributors",
+    subdomains: "abc", maxZoom: 19, crossOrigin: true
+  });
+  tiles.on("tileerror", (e) => {
+    const img = e.tile; if (!img || img.dataset.retried === "1") return;
+    img.dataset.retried = "1";
+    if (e.coords) img.src = "https://" + ["a","b","c"][Math.floor(Math.random()*3)] + ".tile.openstreetmap.org/" + e.coords.z + "/" + e.coords.x + "/" + e.coords.y + ".png";
+  });
+  tiles.addTo(map);
+  function invalidate(){ map.invalidateSize({animate:false}); }
+  requestAnimationFrame(invalidate);
+  setTimeout(invalidate, 200);
+  setTimeout(invalidate, 800);
+  if (window.ResizeObserver) new ResizeObserver(invalidate).observe(document.getElementById("map"));
+  window.mapInvalidate = invalidate;
+  const markers = {}, anns = {};
+  let state = { positions:{}, history:[], announcements:[] };
+  let live = { online:false, count:0, talker:null, channel:"ช่องหลัก", tx:"00:00", transmitting:false };
+  let pin = null, pinOn = false;
+  map.on("click", (e) => {
+    if (!pinOn) return;
+    pin = { lat:e.latlng.lat, lng:e.latlng.lng };
+    document.getElementById("pinlab").textContent = " · " + pin.lat.toFixed(4) + ", " + pin.lng.toFixed(4);
+  });
+  document.getElementById("pin").addEventListener("change", (e) => {
+    pinOn = e.target.checked;
+    if (!pinOn) { pin = null; document.getElementById("pinlab").textContent = ""; }
+    else document.getElementById("pinlab").textContent = " · แตะแผนที่เพื่อปักหมุด";
+  });
+  document.getElementById("goto").onclick = () => {
+    const name = live.talker || (state.history[0] && state.history[0].callsign);
+    const p = name && state.positions[name];
+    if (p) map.flyTo([p.lat, p.lng], Math.min(14, Math.max(map.getZoom(), 13)), { duration: 0.7 });
+  };
+  document.getElementById("announce").onsubmit = (e) => {
+    e.preventDefault();
+    const text = document.getElementById("text").value.trim();
+    if (!text || !window.Android) return;
+    const pr = document.getElementById("priority").checked;
+    const la = pinOn && pin ? pin.lat : "";
+    const ln = pinOn && pin ? pin.lng : "";
+    window.Android.postAnnounce(text, pr, String(la), String(ln));
+    document.getElementById("text").value = "";
+    document.getElementById("priority").checked = false;
+    document.getElementById("pin").checked = false;
+    pinOn = false; pin = null; document.getElementById("pinlab").textContent = "";
+  };
+  function icon(name, talking, announce) {
+    const cls = "marker" + (talking ? " talk" : "") + (announce ? " ann" : "");
+    const pulse = talking ? '<div class="pulse"></div>' : "";
+    const tag = talking ? name + " · กำลังพูด" : name;
+    return L.divIcon({ className:"", iconSize:[18,18], iconAnchor:[9,9],
+      html:'<div class="'+cls+'">'+pulse+'<i></i><span>'+escapeHtml(tag)+'</span></div>' });
+  }
+  function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function fmt(iso){
+    try { return new Date(iso).toLocaleTimeString("th-TH", { timeZone:"Asia/Bangkok", hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23" }); }
+    catch(e){ return "--:--:--"; }
+  }
+  function render(){
+    document.getElementById("status").innerHTML =
+      '<span class="dot'+(live.online?"":" down")+'"></span>' +
+      (live.online ? "🟢 ระบบออนไลน์" : "🔴 ระบบออฟไลน์") +
+      " | 🎙️ ผู้พูดล่าสุด: " + (live.talker || (state.history[0] && state.history[0].callsign) || "—") +
+      " | " + live.channel +
+      ' | <span class="timer">TX ' + live.tx + "</span>" +
+      " | สมาชิกออนไลน์ " + live.count + " คน";
+    const box = document.getElementById("talker");
+    if (live.talker && (live.transmitting || true) && live.tx !== "00:00" || live.talker) {
+      box.hidden = !live.talker;
+      box.innerHTML = live.talker ? "<div><b>🎙️ "+escapeHtml(live.talker)+"</b><div>กำลังพูด · "+escapeHtml(live.channel)+"</div></div><div class='timer' style='font-size:1.5rem'>"+live.tx+"</div>" : "";
+    } else box.hidden = true;
+    const hist = document.getElementById("history");
+    hist.innerHTML = state.history.length ? state.history.map((e,i) =>
+      '<button class="row" type="button" data-who="'+escapeHtml(e.callsign)+'" data-lat="'+(e.lat||"")+'" data-lng="'+(e.lng||"")+'"><time>'+fmt(e.at)+'</time>'+escapeHtml(e.callsign)+" — "+escapeHtml(e.channel)+(e.lat==null?" · ไม่มีพิกัด":"")+"</button>"
+    ).join("") : '<p style="margin:.4rem .6rem;color:var(--muted)">ยังไม่มีรายการ</p>';
+    hist.querySelectorAll(".row").forEach(btn => btn.onclick = () => {
+      const who = btn.getAttribute("data-who");
+      const p = state.positions[who];
+      const lat = p ? p.lat : Number(btn.getAttribute("data-lat"));
+      const lng = p ? p.lng : Number(btn.getAttribute("data-lng"));
+      if (Number.isFinite(lat) && Number.isFinite(lng)) map.flyTo([lat,lng], Math.max(map.getZoom(),15), {duration:.7});
+    });
+    const al = document.getElementById("announcements");
+    al.innerHTML = state.announcements.length ? state.announcements.map(a =>
+      '<button class="row" type="button" data-lat="'+(a.lat||"")+'" data-lng="'+(a.lng||"")+'"><time>'+fmt(a.at)+'</time><strong class="'+(a.priority?"priority":"")+'">'+(a.priority?"ด่วน · ":"")+escapeHtml(a.from)+'</strong><div>'+escapeHtml(a.text)+'</div></button>'
+    ).join("") : '<p style="margin:.4rem .6rem;color:var(--muted)">ยังไม่มีประกาศ</p>';
+    al.querySelectorAll(".row").forEach(btn => btn.onclick = () => {
+      const lat = Number(btn.getAttribute("data-lat")), lng = Number(btn.getAttribute("data-lng"));
+      if (Number.isFinite(lat) && Number.isFinite(lng)) map.flyTo([lat,lng], Math.max(map.getZoom(),15), {duration:.7});
+    });
+    const seen = new Set();
+    Object.values(state.positions||{}).forEach(p => {
+      seen.add(p.identity);
+      const talking = live.talker === p.identity;
+      const ic = icon(p.identity, talking, false);
+      if (markers[p.identity]) { markers[p.identity].setLatLng([p.lat,p.lng]).setIcon(ic); }
+      else markers[p.identity] = L.marker([p.lat,p.lng], {icon:ic, zIndexOffset: talking?600:200}).addTo(map);
+    });
+    Object.keys(markers).forEach(k => { if(!seen.has(k)){ markers[k].remove(); delete markers[k]; } });
+    const aseen = new Set();
+    (state.announcements||[]).forEach(a => {
+      if (a.lat==null || a.lng==null) return;
+      aseen.add(a.id);
+      const ic = icon(a.from, false, true);
+      if (anns[a.id]) anns[a.id].setLatLng([a.lat,a.lng]).setIcon(ic);
+      else anns[a.id] = L.marker([a.lat,a.lng], {icon:ic}).addTo(map);
+    });
+    Object.keys(anns).forEach(k => { if(!aseen.has(k)){ anns[k].remove(); delete anns[k]; } });
+  }
+  let lastTalker = null;
+  window.applyDispatch = function(raw){
+    try {
+      const data = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (data.state) state = data.state;
+      if (data.live) {
+        const prev = live.talker;
+        live = Object.assign(live, data.live);
+        if (live.talker && live.talker !== lastTalker && state.positions[live.talker]) {
+          const p = state.positions[live.talker];
+          map.flyTo([p.lat,p.lng], Math.max(map.getZoom(),15), {duration:.7});
+        }
+        lastTalker = live.talker || lastTalker;
+      }
+      render();
+    } catch (err) { console.log(err); }
+  };
+  render();
+</script>
+</body>
+</html>
