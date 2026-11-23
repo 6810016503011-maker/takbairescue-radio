@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,6 +35,9 @@ import th.takbairescue.radio.core.RadioRole
 import th.takbairescue.radio.core.ToneRules
 import th.takbairescue.radio.core.ReconnectPolicy
 import th.takbairescue.radio.core.chooseTransport
+import th.takbairescue.radio.core.TRANSPORT_MIN_DWELL_MS
+import th.takbairescue.radio.core.TRANSPORT_STABLE_MS
+import th.takbairescue.radio.CrashLog
 import th.takbairescue.radio.core.ZelloBridgeStatus
 import th.takbairescue.radio.core.connectErrorMessage
 import th.takbairescue.radio.core.disconnectErrorMessage
@@ -93,7 +97,8 @@ object RadioController : LiveKitEngine.Listener {
     private lateinit var app: Context
     lateinit var prefs: Prefs
         private set
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val crashHandler = CoroutineExceptionHandler { _, e -> CrashLog.record(e, fatal = false, where = "RadioController") }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + crashHandler)
     private val connectMutex = Mutex()
 
     private val _ui = MutableStateFlow(RadioUiState())
@@ -117,11 +122,27 @@ object RadioController : LiveKitEngine.Listener {
     var tonePlayer: TonePlayer? = null
         private set
     private var startToneJob: Job? = null
+    private var setupPollJob: Job? = null
+    private var lastFailoverAt = 0L
+    private var livekitSince = 0L
+    private var wasUsingBackup = false
+    private var promotingLiveKit = false
 
     lateinit var ptt: PttArbiter
         private set
 
     fun api() = RadioApi(prefs.serverUrl)
+
+    private fun preferBackup(): Boolean =
+        prefs.preferBackup || prefs.minutesQuotaUntil > System.currentTimeMillis()
+
+    private fun livekitStable(): Boolean =
+        engine.isConnected && livekitSince > 0L && System.currentTimeMillis() - livekitSince >= TRANSPORT_STABLE_MS
+
+    private fun transportChoice(s: RadioUiState, backupAvailable: Boolean) = chooseTransport(
+        s.channel, s.wantOn && !s.remoteOff, engine.isConnected, backupAvailable,
+        preferBackup = preferBackup(), livekitStable = livekitStable(), lastFailoverAt = lastFailoverAt,
+    )
 
     fun init(context: Context) {
         if (::app.isInitialized) return
@@ -157,6 +178,7 @@ object RadioController : LiveKitEngine.Listener {
                     prefs.wantOn = true; prefs.remoteOff = false
                     _ui.update { it.copy(wantOn = true, remoteOff = false) }
                     RadioService.start(app)
+                    WatchdogReceiver.schedule(app)
                     val ok = connectWith(r.value)
                     _ui.update { it.copy(pending = false, loginError = null,
                         statusMessage = if (ok) it.statusMessage else connectErrorMessage(engine.lastConnectError)) }
@@ -175,6 +197,7 @@ object RadioController : LiveKitEngine.Listener {
         prefs.wantOn = true
         _ui.update { it.copy(wantOn = true, pending = true) }
         RadioService.start(app)
+        WatchdogReceiver.schedule(app)
         if (prefs.remoteOff) { _ui.update { it.copy(pending = false) }; enterRemoteOff(); return }
         scope.launch {
             val ok = restoreAndConnect()
@@ -188,6 +211,7 @@ object RadioController : LiveKitEngine.Listener {
         prefs.wantOn = false
         stopEverything()
         _ui.update { it.copy(wantOn = false) }
+        WatchdogReceiver.cancel(app)
         RadioService.stop(app)
     }
 
@@ -200,7 +224,8 @@ object RadioController : LiveKitEngine.Listener {
     }
 
     private fun stopEverything() {
-        reconnectJob?.cancel(); refreshJob?.cancel(); controlPollJob?.cancel(); tickJob?.cancel()
+        reconnectJob?.cancel(); refreshJob?.cancel(); controlPollJob?.cancel(); tickJob?.cancel(); setupPollJob?.cancel()
+        livekitSince = 0L; promotingLiveKit = false
         ptt.releaseAll("power-off")
         stopBackup()
         engine.disconnect()
@@ -245,17 +270,15 @@ object RadioController : LiveKitEngine.Listener {
         startSessionRefresh()
         startTick()
         checkControl()
+        startSetupPoll()
         syncBackupTransport()
-        val skipLiveKit = prefs.minutesQuotaUntil > System.currentTimeMillis()
+        val skipLiveKit = preferBackup()
         val ok = if (skipLiveKit) false else engine.connect(result)
         if (ok) {
-            prefs.minutesQuotaUntil = 0L
-            runCatching { api().reportLinkEvent("livekit_ok") }
+            livekitSince = System.currentTimeMillis()
             _ui.update { it.copy(powered = true, reconnectAttempt = 0, statusMessage = if (micGranted()) null else MIC_DENIED) }
         } else if (isMinutesQuotaError(engine.lastConnectError)) {
-            if (prefs.minutesQuotaUntil < System.currentTimeMillis()) {
-                prefs.minutesQuotaUntil = System.currentTimeMillis() + 15 * 60 * 1000L
-            }
+            prefs.preferBackup = true
             runCatching { api().reportLinkEvent("minutes_quota") }
         }
         syncBackupTransport()
@@ -268,9 +291,15 @@ object RadioController : LiveKitEngine.Listener {
             if (!s.backupUrl.isNullOrBlank()) prefs.lastBackupUrl = s.backupUrl
             setupBackupUrl = s.backupUrl ?: prefs.lastBackupUrl.ifEmpty { null }
             setupZelloUrl = s.zelloUrl
-            if (s.minutesQuota || s.preferBackup) {
-                val until = if (s.quotaUntil > 0L) s.quotaUntil else System.currentTimeMillis() + 15 * 60 * 1000L
+            val prefer = s.minutesQuota || s.preferBackup
+            val wasPrefer = preferBackup()
+            prefs.preferBackup = prefer
+            if (prefer) {
+                val until = if (s.quotaUntil > 0L) s.quotaUntil else prefs.minutesQuotaUntil
                 if (until > prefs.minutesQuotaUntil) prefs.minutesQuotaUntil = until
+            } else {
+                prefs.minutesQuotaUntil = 0L
+                if (wasPrefer) scope.launch { promoteLiveKit() }
             }
             _ui.update { it.copy(backupEnabled = setupBackupUrl != null, zelloEnabled = s.zelloUrl != null) }
         } else if (prefs.lastBackupUrl.isNotEmpty()) {
@@ -288,6 +317,7 @@ object RadioController : LiveKitEngine.Listener {
         prefs.session = ""; prefs.wantOn = false
         stopEverything()
         _ui.update { it.copy(wantOn = false, notice = message) }
+        WatchdogReceiver.cancel(app)
         RadioService.stop(app)
     }
 
@@ -295,12 +325,15 @@ object RadioController : LiveKitEngine.Listener {
     fun scheduleReconnect(immediate: Boolean = false) {
         if (!prefs.wantOn || prefs.remoteOff || prefs.session.isEmpty()) return
         if (engine.isConnected) return
+        // Quota flag is set: stay on the working backup. Do not hunt LiveKit from the client.
+        if (preferBackup() && _ui.value.linkUp) return
         if (immediate) reconnectJob?.cancel()
         if (reconnectJob?.isActive == true) return
         reconnectJob = scope.launch {
             var attempt = _ui.value.reconnectAttempt
             while (isActive && prefs.wantOn && !prefs.remoteOff && !engine.isConnected) {
-                val quota = isMinutesQuotaError(engine.lastConnectError) || prefs.minutesQuotaUntil > System.currentTimeMillis()
+                if (preferBackup() && _ui.value.linkUp) return@launch
+                val quota = preferBackup() || isMinutesQuotaError(engine.lastConnectError)
                 val alreadyUp = _ui.value.linkUp
                 if (!immediate || attempt > 0 || alreadyUp) delay(ReconnectPolicy.delayFor(attempt, quota))
                 attempt += 1
@@ -313,10 +346,14 @@ object RadioController : LiveKitEngine.Listener {
                         )
                     }
                 }
+                if (preferBackup()) {
+                    syncBackupTransport()
+                    continue
+                }
                 if (restoreAndConnect()) {
                     val mic = if (micGranted()) null else MIC_DENIED
                     _ui.update { it.copy(statusMessage = if (engine.isConnected) mic else it.statusMessage) }
-                    if (engine.isConnected) break
+                    if (engine.isConnected || _ui.value.linkUp) break
                 }
             }
         }
@@ -491,6 +528,8 @@ object RadioController : LiveKitEngine.Listener {
             else -> ConnectionState.OFFLINE
         }
         _ui.update {
+            if (engine.isConnected && livekitSince == 0L) livekitSince = System.currentTimeMillis()
+            if (!engine.isConnected) livekitSince = 0L
             val keepPower = engine.isConnected || (prefs.wantOn && !prefs.remoteOff && current != null)
             recompute(it.copy(connection = connection, members = e.members, activeSpeaker = e.activeSpeaker,
                 rx = e.rx, tx = e.tx, powered = keepPower))
@@ -506,7 +545,7 @@ object RadioController : LiveKitEngine.Listener {
         val backupBusy = b?.busy?.let { "ช่องไม่ว่าง · $it กำลังพูด" }
         val zelloBusy = if (s.zello.busy) (s.zello.speaker?.let { "ช่องไม่ว่าง · $it กำลังพูด" } ?: "ช่องไม่ว่าง") else null
         val backupAvailable = setupBackupUrl != null && current != null && s.wantOn && !s.remoteOff
-        val choice = chooseTransport(s.channel, s.wantOn && !s.remoteOff, engine.isConnected, backupAvailable)
+        val choice = transportChoice(s, backupAvailable)
         val backupReady = b != null && (
             b.status == BackupStatus.CONNECTED ||
             b.status == BackupStatus.RECEIVING ||
@@ -549,10 +588,58 @@ object RadioController : LiveKitEngine.Listener {
     private fun syncBackupTransport() {
         val s = _ui.value
         val backupAvailable = setupBackupUrl != null && current != null && s.wantOn && !s.remoteOff
-        val choice = chooseTransport(s.channel, s.wantOn && !s.remoteOff, engine.isConnected, backupAvailable)
+        val choice = transportChoice(s, backupAvailable)
+        if (choice.useBackup && !wasUsingBackup) lastFailoverAt = System.currentTimeMillis()
+        wasUsingBackup = choice.useBackup
         if (choice.useBackup) startBackup() else if (s.channel != RadioChannel.BACKUP) stopBackup()
         _ui.update { recompute(it) }
     }
+
+    private fun startSetupPoll() {
+        if (setupPollJob?.isActive == true) return
+        setupPollJob = scope.launch {
+            while (isActive && prefs.wantOn) {
+                delay(60_000)
+                runCatching { loadSetup() }
+                syncBackupTransport()
+            }
+        }
+    }
+
+    /** Start LiveKit beside the working backup; switch only after it is stable and the dwell has elapsed. */
+    private suspend fun promoteLiveKit() {
+        if (preferBackup() || !prefs.wantOn || prefs.remoteOff || promotingLiveKit) return
+        if (System.currentTimeMillis() - lastFailoverAt < TRANSPORT_MIN_DWELL_MS && _ui.value.linkUp) return
+        val result = current ?: return
+        promotingLiveKit = true
+        try {
+            val ok = engine.connect(result)
+            if (ok) {
+                livekitSince = System.currentTimeMillis()
+                delay(TRANSPORT_STABLE_MS)
+                if (engine.isConnected && !preferBackup()) syncBackupTransport()
+            } else if (isMinutesQuotaError(engine.lastConnectError)) {
+                prefs.preferBackup = true
+                runCatching { api().reportLinkEvent("minutes_quota") }
+                if (engine.isConnected) engine.disconnect()
+            } else {
+                if (engine.isConnected) engine.disconnect()
+            }
+        } finally {
+            promotingLiveKit = false
+            syncBackupTransport()
+        }
+    }
+
+    suspend fun submitProblemReport(): String {
+        val c = current ?: return "ยังไม่ได้เชื่อมต่อ"
+        val report = CrashLog.buildReport(app, _ui.value)
+        return when (val r = api().admin("submit-report", c.token, mapOf("report" to report))) {
+            is ApiResult.Ok -> "ส่งรายงานแล้ว รหัส " + r.value.optString("id", "-")
+            is ApiResult.Err -> if (r.error == "unauthorized") "ไม่มีสิทธิ์ผู้ดูแล" else "ส่งรายงานไม่สำเร็จ (" + r.error + ")"
+        }
+    }
+
 
     // ---------------------------------------------------------------- engine callbacks
 
@@ -578,6 +665,8 @@ object RadioController : LiveKitEngine.Listener {
 
     override fun onLinkLost() {
         scope.launch {
+            livekitSince = 0L
+            lastFailoverAt = System.currentTimeMillis()
             ptt.releaseAll("link-lost")
             _ui.update {
                 it.copy(

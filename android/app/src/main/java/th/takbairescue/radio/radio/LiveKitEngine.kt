@@ -169,7 +169,7 @@ class LiveKitEngine(
         eventsJob = scope.launch {
             // Room.state is the source of truth (connect() can return late on slow devices).
             launch { r::state.flow.collect { st -> if (room === r) publish(liveKitState = st.name.lowercase()) } }
-            r.events.events.collect { onEvent(r, it) }
+            r.events.events.collect { ev -> runCatching { onEvent(r, ev) } }
         }
         micJob = scope.launch { for (u in micKick) applyMic() }
         meterJob = scope.launch { meterLoop() }
@@ -202,7 +202,9 @@ class LiveKitEngine(
     private fun teardown(r: Room, notify: Boolean) {
         if (room === r) room = null
         pttHeld = false
-        eventsJob?.cancel(); micJob?.cancel(); meterJob?.cancel()
+        eventsJob?.cancel(); eventsJob = null
+        micJob?.cancel(); micJob = null
+        meterJob?.cancel(); meterJob = null
         detachTxSink()
         for ((track, sink) in rxSinks) runCatching { track.removeSink(sink) }
         rxSinks.clear(); rxLevels.clear()
@@ -418,7 +420,7 @@ class LiveKitEngine(
     private suspend fun meterLoop() {
         var rx = 0.0; var tx = 0.0
         while (scope.isActive) {
-            delay(50)
+            delay(200)
             val now = System.currentTimeMillis()
             val st = _state.value
             val rawRx = if (st.transmitting) 0.0 else rxLevels.values.filter { now - it.second < 200 }.maxOfOrNull { it.first } ?: 0.0
