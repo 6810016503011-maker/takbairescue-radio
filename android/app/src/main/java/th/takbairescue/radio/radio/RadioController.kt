@@ -34,7 +34,12 @@ import th.takbairescue.radio.core.RadioRole
 import th.takbairescue.radio.core.ToneRules
 import th.takbairescue.radio.core.ReconnectPolicy
 import th.takbairescue.radio.core.ZelloBridgeStatus
+import th.takbairescue.radio.core.connectErrorMessage
+import th.takbairescue.radio.core.disconnectErrorMessage
+import th.takbairescue.radio.core.isMinutesQuotaError
 import th.takbairescue.radio.core.loginErrorMessage
+import th.takbairescue.radio.core.MINUTES_QUOTA_MESSAGE
+import th.takbairescue.radio.core.RECONNECTING_MESSAGE
 import th.takbairescue.radio.core.normalizeCallsign
 import th.takbairescue.radio.net.ApiResult
 import th.takbairescue.radio.net.PowerCommand
@@ -80,8 +85,6 @@ data class RadioUiState(
 object RadioController : LiveKitEngine.Listener {
     private const val TAG = "RadioController"
     private const val MIC_DENIED = "ไม่ได้รับอนุญาตให้ใช้ไมโครโฟน จึงรับฟังได้อย่างเดียว"
-    private const val CONNECT_FAILED = "เชื่อมต่อระบบวิทยุไม่สำเร็จ"
-
     private lateinit var app: Context
     lateinit var prefs: Prefs
         private set
@@ -150,7 +153,8 @@ object RadioController : LiveKitEngine.Listener {
                     _ui.update { it.copy(wantOn = true, remoteOff = false) }
                     RadioService.start(app)
                     val ok = connectWith(r.value)
-                    _ui.update { it.copy(pending = false, loginError = if (ok) null else CONNECT_FAILED) }
+                    _ui.update { it.copy(pending = false, loginError = if (ok) null else connectErrorMessage(engine.lastConnectError),
+                        statusMessage = if (ok) it.statusMessage else connectErrorMessage(engine.lastConnectError)) }
                     if (!ok) scheduleReconnect()
                 }
             }
@@ -254,10 +258,21 @@ object RadioController : LiveKitEngine.Listener {
         reconnectJob = scope.launch {
             var attempt = _ui.value.reconnectAttempt
             while (isActive && prefs.wantOn && !prefs.remoteOff && !engine.isConnected) {
-                if (!immediate || attempt > 0) delay(ReconnectPolicy.delayFor(attempt))
+                val quota = isMinutesQuotaError(engine.lastConnectError)
+                if (!immediate || attempt > 0) delay(ReconnectPolicy.delayFor(attempt, quota))
                 attempt += 1
-                _ui.update { it.copy(reconnectAttempt = attempt, connection = ConnectionState.RECONNECTING) }
-                if (restoreAndConnect()) break
+                _ui.update {
+                    it.copy(
+                        reconnectAttempt = attempt,
+                        connection = ConnectionState.RECONNECTING,
+                        statusMessage = if (quota) MINUTES_QUOTA_MESSAGE else RECONNECTING_MESSAGE,
+                        loginError = if (quota) MINUTES_QUOTA_MESSAGE else it.loginError,
+                    )
+                }
+                if (restoreAndConnect()) {
+                    _ui.update { it.copy(loginError = null, statusMessage = if (micGranted()) null else MIC_DENIED) }
+                    break
+                }
             }
         }
     }
@@ -272,8 +287,11 @@ object RadioController : LiveKitEngine.Listener {
         refreshJob?.cancel()
         refreshJob = scope.launch {
             while (isActive) {
-                // 2–3 h with jitter: keeps the 12 h server session alive without hammering KV.
-                delay((120 + (0..60).random()) * 60_000L)
+                val left = current?.token?.let { jwtSecondsLeft(it) } ?: 0L
+                // Refresh the LiveKit JWT before the 6 h expiry; otherwise every 2–3 h.
+                val waitMs = if (left in 1..1_800) (left - 600).coerceAtLeast(30) * 1000L
+                else (120 + (0..60).random()) * 60_000L
+                delay(waitMs)
                 val s = prefs.session.ifEmpty { break }
                 when (val r = api().restore(s)) {
                     is ApiResult.Ok -> { r.value.session?.let { prefs.session = it }; current = r.value }
@@ -485,7 +503,13 @@ object RadioController : LiveKitEngine.Listener {
         scope.launch {
             ptt.releaseAll("link-lost")
             stopBackup()
-            _ui.update { it.copy(powered = false, connection = ConnectionState.RECONNECTING) }
+            _ui.update {
+                it.copy(
+                    powered = false,
+                    connection = ConnectionState.RECONNECTING,
+                    statusMessage = disconnectErrorMessage(engine.lastConnectError),
+                )
+            }
             scheduleReconnect()
         }
     }

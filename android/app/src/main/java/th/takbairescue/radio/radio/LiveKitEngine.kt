@@ -110,6 +110,9 @@ class LiveKitEngine(
 
     val isConnected: Boolean get() = room != null
 
+    @Volatile var lastConnectError: String? = null
+        private set
+
     /** Raw mic RMS (0..1) of what we are sending right now (0 when not transmitting). */
     fun rawTxRms(): Double {
         val (rms, at) = txRms
@@ -118,6 +121,7 @@ class LiveKitEngine(
 
     suspend fun connect(result: TokenResult): Boolean {
         disconnect()
+        lastConnectError = null
         identity = result.identity; role = result.role; token = result.token
         // Media audio, not a phone call: MODE_NORMAL + USAGE_MEDIA/STREAM_MUSIC, so Android shows no
         // in-call indicator and the volume keys change media volume. Output follows the system media
@@ -175,6 +179,7 @@ class LiveKitEngine(
             true
         } catch (e: Exception) {
             Log.w(TAG, "connect failed", e)
+            lastConnectError = listOf(e.message, e.cause?.message, e.toString()).filterNotNull().joinToString(" ")
             if (room === r) teardown(r, notify = false)
             false
         }
