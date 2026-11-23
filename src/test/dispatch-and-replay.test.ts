@@ -12,10 +12,15 @@ import {
 } from "@/lib/dispatch-protocol";
 import { locPayload } from "@/lib/dispatch-client";
 import { handleRadioDispatch, resetDispatchStateForTests } from "@/lib/radio-dispatch.server";
-import { handleRadioProfile, resetProfilesForTests } from "@/lib/radio-profile.server";
+import {
+  handleRadioProfile,
+  overwritePhotoMemoryForTests,
+  overwriteProfileMemoryForTests,
+  resetProfilesForTests,
+} from "@/lib/radio-profile.server";
 import { handleRadioToken } from "@/lib/radio-handlers.server";
 import { resetRateLimitsForTests } from "@/lib/rate-limit";
-import { createMemoryRepository, setRadioRepositoryForTests } from "@/lib/radio-repository";
+import { createMemoryRepository, setRadioRepositoryForTests, setRequestPlatformContext } from "@/lib/radio-repository";
 import {
   clearReplay,
   endReplayClip,
@@ -40,6 +45,30 @@ const envKeys = [
 
 const previous: Record<string, string | undefined> = {};
 
+function createMemoryKv() {
+  const store = new Map<string, string>();
+  return {
+    async get(key: string, typeOrOptions?: "text" | "json" | "arrayBuffer" | "stream" | { type?: string }) {
+      const raw = store.get(key);
+      if (raw == undefined) return null;
+      const type = typeof typeOrOptions === "string" ? typeOrOptions : typeOrOptions?.type;
+      if (type === "json") return JSON.parse(raw) as unknown;
+      return raw;
+    },
+    async put(key: string, value: string) {
+      store.set(key, value);
+    },
+    async list(options?: { prefix?: string }) {
+      const prefix = options?.prefix ?? "";
+      return {
+        keys: [...store.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name })),
+        list_complete: true as const,
+      };
+    },
+  };
+}
+
+
 function useEnv() {
   for (const key of envKeys) previous[key] = process.env[key];
   process.env["LIVEKIT_URL"] = "ws://127.0.0.1:7880";
@@ -56,6 +85,7 @@ function useEnv() {
 }
 
 afterEach(() => {
+  setRequestPlatformContext(null);
   setRadioRepositoryForTests(null);
   resetDispatchStateForTests();
   resetProfilesForTests();
@@ -395,5 +425,74 @@ describe("member profiles", () => {
       }),
     );
     expect(bad.status).toBeGreaterThanOrEqual(400);
+  });
+
+
+  it("serves the latest KV photo even when isolate memory still holds an older image", async () => {
+    useEnv();
+    setRequestPlatformContext({ env: { RADIO_STATE: createMemoryKv() } });
+    const a = await token("A-01", "team-code", false);
+    const b = await token("B-02", "team-code", false);
+    const jpeg = (color: "red" | "blue" | "green") =>
+      "data:image/jpeg;base64," +
+      {
+        red: "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDySiiivy8/vA//2Q==",
+        blue: "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDh6KKK/qg/n8//2Q==",
+        green: "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwBlFFFfnR/LR//Z",
+      }[color];
+
+    async function upload(photo: string) {
+      const res = await handleRadioProfile(
+        new Request("http://radio.test/api/radio-profile", {
+          method: "POST",
+          body: JSON.stringify({ token: a, event: "update", photo }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as { profile: { photoVersion: number; identity: string } };
+    }
+    async function fetchPhoto(version: number) {
+      const res = await handleRadioProfile(
+        new Request(
+          `http://radio.test/api/radio-profile?photo=A-01&token=${encodeURIComponent(b)}&v=${version}`,
+          { method: "GET" },
+        ),
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control") || "").toMatch(/no-cache|must-revalidate/);
+      return Buffer.from(await res.arrayBuffer());
+    }
+
+    const first = await upload(jpeg("red"));
+    expect(first.profile.photoVersion).toBeGreaterThan(0);
+    const bytes1 = await fetchPhoto(first.profile.photoVersion);
+    const second = await upload(jpeg("blue"));
+    expect(second.profile.photoVersion).toBeGreaterThan(first.profile.photoVersion);
+    overwritePhotoMemoryForTests("A-01", "image/jpeg", Uint8Array.from(bytes1));
+    overwriteProfileMemoryForTests({
+      identity: "A-01",
+      callsign: "A-01",
+      displayName: "",
+      phone: "",
+      unit: "",
+      emergencyNote: "",
+      photoVersion: first.profile.photoVersion,
+      updatedAt: new Date().toISOString(),
+    });
+    const list = await handleRadioProfile(
+      new Request(`http://radio.test/api/radio-profile?all=1&token=${encodeURIComponent(b)}`, { method: "GET" }),
+    );
+    const listed = (await list.json()) as { profiles: { identity: string; photoVersion: number }[] };
+    expect(listed.profiles.find((row) => row.identity === "A-01")?.photoVersion).toBe(second.profile.photoVersion);
+    const bytes2 = await fetchPhoto(second.profile.photoVersion);
+    expect(bytes2.equals(bytes1)).toBe(false);
+    expect(bytes2.subarray(0, 2).toString("hex")).toBe("ffd8");
+
+    const third = await upload(jpeg("green"));
+    expect(third.profile.photoVersion).toBeGreaterThan(second.profile.photoVersion);
+    overwritePhotoMemoryForTests("A-01", "image/jpeg", Uint8Array.from(bytes2));
+    const bytes3 = await fetchPhoto(third.profile.photoVersion);
+    expect(bytes3.equals(bytes2)).toBe(false);
+    expect(bytes3.equals(bytes1)).toBe(false);
   });
 });

@@ -53,7 +53,11 @@ async function getProfile(request: Request): Promise<Response> {
     if (!photo) return jsonResponse({ ok: false, error: "not_found" }, 404);
     return new Response(photo.bytes as unknown as BodyInit, {
       status: 200,
-      headers: { "content-type": photo.mime, "cache-control": "private, max-age=60" },
+      headers: {
+        "content-type": photo.mime,
+        // v= on the URL already cache-busts clients; do not let intermediaries reuse bytes.
+        "cache-control": "private, no-cache, must-revalidate",
+      },
     });
   }
 
@@ -154,14 +158,15 @@ export async function profileCallsign(identity: string): Promise<string> {
 }
 
 async function loadProfile(identity: string): Promise<MemberProfile | null> {
-  if (memory.has(identity)) return memory.get(identity) ?? null;
+  // Prefer KV so a warm isolate cannot keep a stale photoVersion. Fall back to
+  // memory when KV is unbound (unit tests) or a just-written record is not visible yet.
   const stored = await readKvJson(PROFILE_KV_PREFIX + identity);
   if (stored && typeof stored === "object") {
     const profile = normalizeProfile(identity, stored);
     memory.set(identity, profile);
     return profile;
   }
-  return null;
+  return memory.get(identity) ?? null;
 }
 
 async function saveProfile(profile: MemberProfile): Promise<void> {
@@ -214,22 +219,24 @@ async function callsignTaken(callsign: string, except: string): Promise<boolean>
 }
 
 async function loadPhoto(identity: string): Promise<{ mime: string; bytes: Uint8Array } | null> {
-  if (photos.has(identity)) {
-    const current = photos.get(identity);
-    return current && current.bytes.length > 0 ? current : null;
-  }
+  // Prefer KV so a warm isolate cannot keep a previous image after another
+  // isolate already saved a newer one. Fall back to memory when KV is unbound.
   const stored = await readKvJson(PROFILE_PHOTO_PREFIX + identity);
-  if (!stored || typeof stored !== "object") return null;
-  const record = stored as { mime?: string; data?: string };
-  if (typeof record.data !== "string" || !record.data) return null;
-  try {
-    const bytes = Uint8Array.from(Buffer.from(record.data, "base64"));
-    const value = { mime: record.mime === "image/webp" ? "image/webp" : "image/jpeg", bytes };
-    photos.set(identity, value);
-    return bytes.length > 0 ? value : null;
-  } catch {
-    return null;
+  if (stored && typeof stored === "object") {
+    const record = stored as { mime?: string; data?: string };
+    if (typeof record.data === "string" && record.data) {
+      try {
+        const bytes = Uint8Array.from(Buffer.from(record.data, "base64"));
+        const value = { mime: record.mime === "image/webp" ? "image/webp" : "image/jpeg", bytes };
+        photos.set(identity, value);
+        return bytes.length > 0 ? value : null;
+      } catch {
+        return null;
+      }
+    }
   }
+  const current = photos.get(identity);
+  return current && current.bytes.length > 0 ? current : null;
 }
 
 async function savePhoto(identity: string, mime: string, bytes: Uint8Array): Promise<void> {
@@ -284,4 +291,14 @@ function stringField(record: Record<string, unknown>, key: string): string {
 
 function clip(value: string, max: number): string {
   return value.trim().slice(0, max);
+}
+
+/** Test-only: simulate a warm isolate that still holds an old photo in memory. */
+export function overwritePhotoMemoryForTests(identity: string, mime: string, bytes: Uint8Array): void {
+  photos.set(identity, { mime, bytes });
+}
+
+/** Test-only: simulate a warm isolate that still holds an old profile in memory. */
+export function overwriteProfileMemoryForTests(profile: MemberProfile): void {
+  memory.set(profile.identity, profile);
 }

@@ -125,11 +125,17 @@
   background: #070b14;
   font-family: inherit;
 }
-/* Dark OSM tiles (1.0.9 style), always. Pins/popups live in other panes and stay unfiltered. */
-.dispatch-hud__map .leaflet-tile-pane {
+/* Dark OSM tiles only. Satellite imagery must stay unfiltered. Pins/popups stay unfiltered. */
+.dispatch-hud__map:not(.is-satellite) .leaflet-tile-pane {
   -webkit-filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45);
   filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45);
 }
+.dispatch-hud__map.is-satellite .leaflet-tile-pane,
+.dispatch-hud__map.is-satellite .leaflet-pane {
+  -webkit-filter: none;
+  filter: none;
+}
+.dispatch-hud__map.is-satellite .leaflet-container { background: #0b1a12; }
 .dispatch-hud__map .leaflet-overlay-pane,
 .dispatch-hud__map .leaflet-marker-pane,
 .dispatch-hud__map .leaflet-tooltip-pane,
@@ -151,6 +157,33 @@
   width: 36px !important;
   height: 36px !important;
   line-height: 36px !important;
+}
+.dispatch-hud__layers {
+  position: absolute;
+  z-index: 520;
+  top: 0.7rem;
+  right: 0.7rem;
+  display: flex;
+  gap: 0.35rem;
+  pointer-events: auto;
+}
+.dispatch-hud__layers button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.45rem 0.85rem;
+  border-radius: 0.7rem;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.18));
+  background: color-mix(in oklab, var(--hud-bg) 88%, transparent);
+  color: var(--hud-text);
+  font: 600 15px/1.1 inherit;
+  letter-spacing: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.dispatch-hud__layers button.is-active {
+  background: var(--hud-gold, #d4a017);
+  color: #14110a;
+  border-color: color-mix(in oklab, var(--hud-gold, #d4a017) 70%, white);
 }
 .dispatch-hud__float {
   position: absolute;
@@ -325,8 +358,8 @@
   .dispatch-hud__map,
   .dispatch-hud__map .leaflet-container {
     min-height: 240px;
-    height: var(--map-height, 56dvh);
-    max-height: none;
+    height: var(--map-height, 52dvh);
+    max-height: 60vh;
   }
   .dispatch-hud__tabs { display: flex; }
   .dispatch-hud__side .dispatch-hud__panel.is-hidden { display: none; }
