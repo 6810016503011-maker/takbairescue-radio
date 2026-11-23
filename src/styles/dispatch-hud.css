@@ -23,6 +23,8 @@
   align-items: center;
   gap: 0.45rem 0.65rem;
   padding: 0.7rem 1rem 0.55rem;
+  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, env(safe-area-inset-right, 0px));
   font-size: 0.85rem;
   font-weight: 700;
   border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.08));
@@ -67,6 +69,25 @@
   font-weight: 800;
   line-height: 1.15;
 }
+.dispatch-hud__talker[hidden],
+.dispatch-hud__talker.is-hidden { display: none !important; }
+.radio-night .dispatch-hud,
+.dark .dispatch-hud {
+  --hud-bg: var(--card, #151F32);
+  --hud-panel: var(--card, #151F32);
+  --hud-text: var(--foreground, #E6ECF3);
+  --hud-muted: var(--muted-foreground, #A4AFBE);
+  --hud-gold: var(--color-radio-gold, var(--radio-gold, #D0AD42));
+  --hud-red: var(--color-radio-red, #D9544B);
+}
+.radio-night .dispatch-hud__chip,
+.dark .dispatch-hud__chip {
+  background: color-mix(in oklab, var(--hud-gold) 22%, transparent);
+  border-color: color-mix(in oklab, var(--hud-gold) 45%, transparent);
+  color: var(--hud-text);
+}
+.radio-night .dispatch-hud__map .leaflet-container,
+.dark .dispatch-hud__map .leaflet-container { background: #1c2533; }
 .dispatch-hud__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
@@ -87,8 +108,21 @@
   width: 100%;
   height: 100%;
   min-height: 360px;
-  background: #dce6d4;
+  background: #070b14;
   font-family: inherit;
+}
+/* Dark OSM tiles (1.0.9 style), always. Pins/popups live in other panes and stay unfiltered. */
+.dispatch-hud__map .leaflet-tile-pane {
+  -webkit-filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45);
+  filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45);
+}
+.dispatch-hud__map .leaflet-overlay-pane,
+.dispatch-hud__map .leaflet-marker-pane,
+.dispatch-hud__map .leaflet-tooltip-pane,
+.dispatch-hud__map .leaflet-popup-pane,
+.dispatch-hud__map .leaflet-control-container {
+  -webkit-filter: none;
+  filter: none;
 }
 .dispatch-hud__map .leaflet-control-attribution {
   background: color-mix(in oklab, var(--hud-bg) 85%, transparent);
@@ -272,13 +306,13 @@
   .dispatch-hud__body {
     grid-template-columns: 1fr;
     grid-template-rows: auto auto;
-    padding: 0.55rem;
+    padding: 0.65rem 0.85rem 0.85rem;
   }
   .dispatch-hud__map,
   .dispatch-hud__map .leaflet-container {
-    min-height: 0;
-    height: 56vh;
-    max-height: 56vh;
+    min-height: 240px;
+    height: var(--map-height, 56dvh);
+    max-height: none;
   }
   .dispatch-hud__tabs { display: flex; }
   .dispatch-hud__side .dispatch-hud__panel.is-hidden { display: none; }
@@ -311,13 +345,27 @@
   align-items: center;
   gap: 0.7rem;
   width: 100%;
-  min-height: 58px;
-  height: 60px;
-  max-height: 64px;
-  padding: 0 0.55rem 0 0.75rem;
+  min-height: 64px;
+  height: auto;
+  padding: 0.5rem 0.55rem 0.5rem 1rem;
   background: #111111;
   color: #ffffff;
 }
+.talker-banner__logo {
+  position: relative;
+  flex: none;
+  width: calc(44px * 0.6606);
+  height: 44px;
+  background: transparent;
+  overflow: visible;
+}
+.talker-banner__logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+}
+.talker-banner__logo .talker-banner__dot { right: -2px; bottom: 0; }
 .talker-banner__avatar {
   position: relative;
   flex: none;
@@ -382,23 +430,36 @@
   cursor: pointer;
 }
 .replay-pill {
-  margin-top: 0.7rem;
-  min-height: 36px;
-  padding: 0 0.95rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+  min-height: 40px;
+  padding: 0.5rem 1rem;
   border: 1px solid color-mix(in oklab, var(--color-primary-foreground, #fff) 28%, transparent);
   border-radius: 999px;
-  background: color-mix(in oklab, var(--color-primary-foreground, #fff) 10%, transparent);
-  color: inherit;
+  background: #fbf6e8;
+  color: #1a1406;
   font-weight: 800;
-  font-size: 0.88rem;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  overflow: visible;
   cursor: pointer;
 }
-.replay-pill.is-playing {
+.radio-night .replay-pill {
+  background: #1a1406;
+  color: #fbf6e8;
+  border-color: rgba(251, 246, 232, 0.28);
+}
+.replay-pill.is-playing,
+.radio-night .replay-pill.is-playing {
   background: #f0c14b;
   color: #1a1406;
   border-color: transparent;
 }
 .replay-pill:disabled { opacity: 0.45; cursor: default; }
+.replay-pill svg { width: 18px; height: 18px; flex: none; }
 
 .announce-modal {
   position: fixed;

@@ -573,7 +573,7 @@ export function ChannelsPanel({
 export function ActivityPanel(props: { dispatch?: DispatchCenterProps }) {
   if (props.dispatch) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-5">
         <PageIntro
           title="ศูนย์สั่งการ"
           subtitle="แผนที่และประวัติการสื่อสารแบบเรียลไทม์สำหรับผู้ดูแล"
@@ -1614,10 +1614,10 @@ export function LoginDialog({
       <DialogContent className="top-auto bottom-0 translate-y-0 rounded-t-2xl p-5 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:rounded-lg sm:p-6">
         <DialogHeader className="text-left">
           <img
-            src="/logo-256.webp?v=2"
-            srcSet="/logo-256.webp?v=2 1x, /logo-512.webp?v=2 2x"
+            src="/logo-256.webp?v=3"
+            srcSet="/logo-256.webp?v=3 1x, /logo-512.webp?v=3 2x"
             alt=""
-            className="mb-3 size-16 rounded-2xl bg-white object-contain"
+            className="mb-3 h-16 w-auto object-contain"
           />
           <DialogTitle className="text-lg font-bold">เข้าสู่ระบบวิทยุ</DialogTitle>
           <DialogDescription className="text-sm leading-relaxed">
