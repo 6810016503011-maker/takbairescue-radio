@@ -256,6 +256,7 @@ async function runZello(config: BridgeConfig, signal: AbortSignal): Promise<void
     {
       onOnline: () => {
         zello = "online";
+        backupRelays.current?.setLinkPresence(true, config.botIdentity);
       },
       onStreamStart: (speaker, streamId, incoming) => {
         if (livekit !== "connected") backupRelays.current?.zelloStart(speaker);
@@ -269,6 +270,7 @@ async function runZello(config: BridgeConfig, signal: AbortSignal): Promise<void
       },
       onClose: () => {
         zello = "disconnected";
+        backupRelays.current?.setLinkPresence(false, config.botIdentity);
         sessions.patch?.releaseAll("zello-disconnected");
       },
     },
@@ -280,6 +282,7 @@ async function runZello(config: BridgeConfig, signal: AbortSignal): Promise<void
   } finally {
     if (sessions.zello === session) sessions.zello = null;
     zello = "disconnected";
+    backupRelays.current?.setLinkPresence(false, config.botIdentity);
   }
 }
 

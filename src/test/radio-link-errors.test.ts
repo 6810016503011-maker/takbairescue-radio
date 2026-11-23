@@ -4,6 +4,8 @@ import {
   CONNECT_FAILED,
   LINK_LOST,
   MINUTES_QUOTA_MESSAGE,
+  RADIO_UNUSABLE_MESSAGE,
+  userFacingStatusMessage,
   QUOTA_BACKOFF_MS,
   connectErrorMessage,
   disconnectErrorMessage,
@@ -39,3 +41,31 @@ describe("radio link errors", () => {
     expect(jwtSecondsLeft("not-a-jwt")).toBe(0);
   });
 });
+
+
+  it("hides the quota warning from ordinary users while a transport is up", () => {
+    expect(
+      userFacingStatusMessage({
+        isAdmin: false,
+        linkUp: true,
+        statusMessage: MINUTES_QUOTA_MESSAGE,
+      }),
+    ).toBeNull();
+    expect(
+      userFacingStatusMessage({
+        isAdmin: true,
+        linkUp: true,
+        statusMessage: MINUTES_QUOTA_MESSAGE,
+      }),
+    ).toBe(MINUTES_QUOTA_MESSAGE);
+  });
+
+  it("shows a generic reconnecting warning when no transport is connected", () => {
+    expect(
+      userFacingStatusMessage({
+        isAdmin: false,
+        linkUp: false,
+        statusMessage: MINUTES_QUOTA_MESSAGE,
+      }),
+    ).toBe(RADIO_UNUSABLE_MESSAGE);
+  });

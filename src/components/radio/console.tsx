@@ -16,7 +16,8 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { backupStatusLabel, useBackupChannel } from "@/hooks/use-backup-channel";
-import { chooseTransport } from "@/lib/transport-manager";
+import { chooseTransport } from "@/lib/transport-manager"
+import { userFacingStatusMessage } from "@/lib/radio-link-errors";
 import { useLiveKitRadio } from "@/hooks/use-livekit-radio";
 import { useAudioLevels } from "@/hooks/use-audio-levels";
 import { useHardwarePtt } from "@/hooks/use-hardware-ptt";
@@ -98,6 +99,7 @@ export function RadioConsole() {
   const [kickedNotice, setKickedNotice] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [backupUrl, setBackupUrl] = useState<string | null>(null);
+  const [minutesQuota, setMinutesQuota] = useState(false);
   const [zelloUrl, setZelloUrl] = useState<string | null>(null);
   const [room, setRoom] = useState<string | null>(null);
   const [channel, setChannel] = useState<RadioChannel>("main");
@@ -113,6 +115,7 @@ export function RadioConsole() {
   const radio = useLiveKitRadio({
     noiseSuppression,
     volume,
+    preferBackup: minutesQuota,
     onKicked: () => {
       setKickedNotice("คุณถูกนำออกจากช่องโดยผู้ดูแล");
       setShowLogin(true);
@@ -175,12 +178,23 @@ export function RadioConsole() {
           backupUrl?: unknown;
           zelloUrl?: unknown;
           room?: unknown;
+          minutesQuota?: unknown;
+          preferBackup?: unknown;
         }) => {
           if (cancelled) return;
           if (body.configured === false) setNeedsSetup(true);
-          setBackupUrl(typeof body.backupUrl === "string" ? body.backupUrl : null);
-          setZelloUrl(typeof body.zelloUrl === "string" ? body.zelloUrl : null);
+          const nextBackup = typeof body.backupUrl === "string" ? body.backupUrl : null;
+          const nextZello = typeof body.zelloUrl === "string" ? body.zelloUrl : null;
+          setBackupUrl(nextBackup);
+          setZelloUrl(nextZello);
           setRoom(typeof body.room === "string" ? body.room : null);
+          setMinutesQuota(body.minutesQuota === true || body.preferBackup === true);
+          const warmup = nextZello || (nextBackup ? nextBackup.replace(/^wss:/, "https:").replace(/^ws:/, "http:") : null);
+          if (warmup) {
+            void fetch(warmup.replace(/\/$/, "") + "/health", { headers: { accept: "application/json" } }).catch(
+              () => undefined,
+            );
+          }
         },
       )
       .catch(() => undefined);
@@ -510,11 +524,11 @@ export function RadioConsole() {
                 connection={radio.connection}
                 powered={radio.powered}
                 transmitting={sending}
-                participantCount={radio.participantCount}
+                participantCount={onWsTransport ? backup.members.length : radio.participantCount}
                 activeSpeaker={radio.activeSpeaker}
                 callsign={radio.callsign}
-                statusMessage={radio.statusMessage}
-                transportLabel={radio.powered ? transport.label : null}
+                statusMessage={userFacingStatusMessage({ isAdmin: radio.isAdmin, linkUp: onWsTransport ? backupReady : radio.connection === "connected", statusMessage: radio.statusMessage })}
+                transportLabel={radio.isAdmin && radio.powered ? transport.label : null}
                 linkUp={onWsTransport ? backupReady : radio.connection === "connected"}
                 onPttHeld={handlePttHeld}
                 channel={channel}
@@ -560,7 +574,7 @@ export function RadioConsole() {
             {view === "activity" ? <ActivityPanel /> : null}
             {view === "personnel" ? (
               <PersonnelPanel
-                members={radio.members}
+                members={onWsTransport ? backup.members : radio.members}
                 canKick={radio.isAdmin}
                 onKick={async (identity) => {
                   const response = await fetch("/api/radio-admin", {
