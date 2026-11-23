@@ -42,6 +42,20 @@ object CrashLog {
         }
     }
 
+    fun note(where: String, message: String) {
+        runCatching {
+            val dir = logsDir() ?: return
+            val file = File(dir, CRASH_FILE)
+            val block = "----- ${bangkokNow()} fatal=false where=$where -----\n$message\n"
+            FileOutputStream(file, true).use { out ->
+                out.write(block.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            trim(file)
+            Log.w(TAG, "$where $message")
+        }.onFailure { Log.w(TAG, "note failed", it) }
+    }
+
     fun record(error: Throwable, fatal: Boolean, where: String) {
         runCatching {
             val dir = logsDir() ?: return
