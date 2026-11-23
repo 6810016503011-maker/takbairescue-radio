@@ -32,7 +32,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val DISPATCH_UA =
-    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36 TAKBAIRESCUEPOC/1.0.14"
+    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36 TAKBAIRESCUEPOC/1.0.16"
 private const val TILE_REFERER = "https://takbairescue-radio.takbairescue.workers.dev/"
 
 @SuppressLint("SetJavaScriptEnabled")
