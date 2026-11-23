@@ -2,51 +2,67 @@
 <html lang="th">
 <head>
 <meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"/>
 <title>ศูนย์สั่งการ</title>
 <link rel="stylesheet" href="leaflet.css"/>
 <style>
-  :root { --bg:#f6f3ea; --panel:#fffdf7; --gold:#c1a141; --gold-fg:#2a1f00; --red:#be2323; --text:#1c1a16; --muted:#5c584e; --border:rgba(28,26,22,.12); --chip:rgba(193,161,65,.16); }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#1a1820; --panel:#23202b; --gold:#d0ad42; --gold-fg:#1a1406; --text:#f4f1e8; --muted:#b7b0a0; --border:rgba(244,241,232,.12); --chip:rgba(208,173,66,.18); }
+  :root {
+    --bg:#F4F7FB; --panel:#FFFFFF; --text:#0F182B; --muted:#505F74; --border:#D4DBE7;
+    --gold:#C1A141; --gold-fg:#452E00; --red:#BE2323; --chip:#F3EBD2; --map:#070b14;
+    --talk-bg:#F8E8E6; --talk-bd:#E4A8A4;
+    --pad-x:16px;
+    --map-height:240px;
   }
+  html.dark {
+    --bg:#091121; --panel:#151F32; --text:#E6ECF3; --muted:#A4AFBE; --border:rgba(255,255,255,.12);
+    --gold:#D0AD42; --gold-fg:#0F1932; --red:#D9544B; --chip:#3A3320; --map:#070b14;
+    --talk-bg:#3A2228; --talk-bd:#8A3A38;
+    color-scheme: dark;
+  }
+  html.light { color-scheme: light; }
   * { box-sizing:border-box; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:"Noto Sans Thai",system-ui,sans-serif; }
-  .hud { display:flex; flex-direction:column; min-height:100%; background:var(--bg); }
-  .status { display:flex; flex-wrap:wrap; gap:.4rem .5rem; padding:.65rem .8rem; font-weight:700; font-size:13px; border-bottom:1px solid var(--border); }
-  .chip { display:inline-flex; align-items:center; gap:.35rem; min-height:32px; padding:.15rem .7rem; border-radius:999px; background:var(--chip); border:1px solid var(--border); }
+  .hud { display:flex; flex-direction:column; height:100%; min-height:100%; background:var(--bg);
+    padding-left: max(var(--pad-x), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--pad-x), env(safe-area-inset-right, 0px));
+    padding-bottom: 8px;
+  }
+  .status { display:flex; flex-wrap:wrap; gap:.4rem .5rem; padding:.65rem 0 .55rem; font-weight:700; font-size:13px; border-bottom:1px solid var(--border); }
+  .chip { display:inline-flex; align-items:center; gap:.35rem; min-height:32px; padding:.15rem .7rem; border-radius:999px; background:var(--chip); border:1px solid var(--border); color:var(--text); }
   .dot { width:.65rem; height:.65rem; border-radius:99px; background:#1f9d55; display:inline-block; }
   .dot.down { background:var(--red); }
   .timer { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--gold); font-weight:800; }
-  .talker { margin:.55rem .7rem 0; padding:.55rem .85rem; border-radius:.9rem; display:flex; justify-content:space-between; gap:.5rem; align-items:center;
-    background:color-mix(in srgb, var(--red) 12%, var(--panel)); border:1px solid color-mix(in srgb, var(--red) 40%, transparent); }
+  .talker { margin:.55rem 0 0; padding:.55rem .85rem; border-radius:.9rem; display:flex; justify-content:space-between; gap:.5rem; align-items:center;
+    background:var(--talk-bg); border:1px solid var(--talk-bd); color:var(--text); }
+  .talker[hidden], .talker.is-hidden { display:none !important; }
   .talker b { font-size:1.05rem; }
-  .body { display:flex; flex-direction:column; flex:1; padding:.55rem; gap:.55rem; min-height:0; }
+  .body { display:flex; flex-direction:column; flex:1; padding:.55rem 0 .2rem; gap:.55rem; min-height:0; }
   @media (orientation:landscape) and (min-width:700px) {
     .body { flex-direction:row; }
-    .side { width:320px; flex:none; }
+    .side { width:min(320px, 40%); flex:none; }
     .tabs { display:none !important; }
     .panel.hidden { display:flex !important; }
     .map, #map { height:100%; min-height:280px; max-height:none; }
   }
-  .map { position:relative; flex:none; height:56vh; max-height:56vh; min-height:0; border:1px solid var(--border); border-radius:1rem; overflow:hidden; }
-  #map { height:100%; min-height:100%; background:#dce6d4; }
+  .map { position:relative; flex:none; height:var(--map-height); min-height:220px; border:1px solid var(--border); border-radius:1rem; overflow:hidden; background:var(--map); }
+  #map { height:100%; width:100%; min-height:220px; background:var(--map); }
   .float { position:absolute; left:.6rem; right:.6rem; bottom:.6rem; z-index:500; display:flex; justify-content:flex-end; gap:.5rem; }
   button { min-height:44px; padding:0 .9rem; border-radius:.8rem; border:0; background:var(--gold); color:var(--gold-fg); font-weight:800; }
   .side { display:flex; flex-direction:column; gap:.55rem; min-height:0; }
   .tabs { display:flex; gap:.4rem; }
-  .tabs button { flex:1; background:transparent; color:inherit; border:1px solid var(--border); }
+  .tabs button { flex:1; background:transparent; color:var(--text); border:1px solid var(--border); }
   .tabs button.on { background:var(--gold); color:var(--gold-fg); border-color:transparent; }
-  .panel { background:var(--panel); border:1px solid var(--border); border-radius:1rem; display:flex; flex-direction:column; min-height:0; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:1rem; display:flex; flex-direction:column; min-height:0; color:var(--text); }
   .panel.hidden { display:none; }
-  .panel h3 { margin:0; padding:.7rem .8rem .4rem; font-size:.95rem; font-weight:800; color:inherit; text-transform:none; letter-spacing:0; }
+  .panel h3 { margin:0; padding:.7rem .8rem .4rem; font-size:.95rem; font-weight:800; color:var(--text); text-transform:none; letter-spacing:0; }
   .list { max-height:28vh; overflow:auto; padding:0 .4rem .5rem; }
   .row { display:block; width:100%; text-align:left; padding:.6rem .5rem; margin:0 0 2px; background:transparent; border:0; border-radius:.6rem; font:inherit; color:inherit; }
   .row time { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--muted); margin-right:.3rem; font-size:12px; }
   form { padding:.5rem .7rem .8rem; border-top:1px solid var(--border); display:grid; gap:.4rem; }
   textarea { width:100%; min-height:72px; border-radius:.7rem; border:1px solid var(--border); background:var(--bg); color:var(--text); font:inherit; padding:.6rem; }
-  label { display:flex; align-items:center; gap:.4rem; font-size:.92rem; }
+  label { display:flex; align-items:center; gap:.4rem; font-size:.92rem; color:var(--text); }
   .priority { color:var(--red); }
+  .muted { margin:.4rem .6rem; color:var(--muted); }
   .marker { position:relative; width:18px; height:18px; }
   .marker i { position:absolute; inset:3px; border-radius:99px; background:var(--gold); border:2px solid #fff8df; box-shadow:0 0 8px rgba(193,161,65,.6); }
   .marker.talk i { background:var(--red); border-color:#ffd0cb; box-shadow:0 0 12px rgba(190,35,35,.7); }
@@ -54,15 +70,24 @@
   .marker span { position:absolute; left:22px; top:-6px; white-space:nowrap; padding:2px 7px; border-radius:6px; background:var(--panel); border:1px solid var(--border); font-size:11px; font-weight:700; color:var(--text); }
   .pulse { position:absolute; inset:-8px; border-radius:99px; border:2px solid var(--red); animation:p 1.4s ease-out infinite; }
   @keyframes p { from{transform:scale(.7);opacity:.7} to{transform:scale(1.8);opacity:0} }
-  .leaflet-control-attribution { background:color-mix(in srgb, var(--panel) 88%, transparent)!important; color:var(--muted)!important; font-size:10px; }
+  .leaflet-control-attribution { background:var(--panel)!important; color:var(--muted)!important; font-size:10px; }
   .leaflet-control-attribution a { color:inherit!important; }
   .leaflet-control-zoom a { background:var(--panel)!important; color:var(--text)!important; border:1px solid var(--border)!important; }
+  /* Dark OSM tiles (1.0.9 style). Filter only the tile pane so pins/popups stay readable. */
+  .leaflet-container { background:#070b14 !important; }
+  .leaflet-tile-pane {
+    -webkit-filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45);
+    filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(1.2) saturate(0.45);
+  }
+  .leaflet-overlay-pane, .leaflet-marker-pane, .leaflet-tooltip-pane, .leaflet-popup-pane,
+  .leaflet-control-container { -webkit-filter: none; filter: none; }
+
 </style>
 </head>
 <body>
 <div class="hud">
   <div class="status" id="status"></div>
-  <div class="talker" id="talker" hidden></div>
+  <div class="talker is-hidden" id="talker" hidden></div>
   <div class="body">
     <div class="map"><div id="map"></div>
       <div class="float"><button type="button" id="goto">ไปยังผู้พูดล่าสุด</button></div>
@@ -73,7 +98,7 @@
         <button type="button" id="tab-announce">ประกาศ</button>
       </div>
       <div class="panel" id="panel-history"><h3>ประวัติการสื่อสาร</h3><div class="list" id="history"></div></div>
-      <div class="panel" id="panel-announce">
+      <div class="panel hidden" id="panel-announce">
         <h3>ประกาศ</h3>
         <div class="list" id="announcements"></div>
         <form id="announce">
@@ -89,25 +114,42 @@
 <script src="leaflet.js"></script>
 <script>
   const CENTER = [6.2592, 102.0546];
-  const map = L.map("map").setView(CENTER, 13);
-  const tiles = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  function fallbackMapHeight() {
+    const h = Math.round((window.innerHeight || document.documentElement.clientHeight || 400) * 0.6);
+    return Math.max(220, h);
+  }
+  window.setMapHeight = function(px) {
+    const n = Math.max(220, Number(px) || fallbackMapHeight());
+    document.documentElement.style.setProperty("--map-height", n + "px");
+    requestAnimationFrame(invalidate);
+    setTimeout(invalidate, 50);
+    setTimeout(invalidate, 250);
+  };
+  window.setDispatchTheme = function(night) {
+    document.documentElement.classList.toggle("dark", !!night);
+    document.documentElement.classList.toggle("light", !night);
+    document.documentElement.style.colorScheme = night ? "dark" : "light";
+  };
+  if (!document.documentElement.style.getPropertyValue("--map-height")) {
+    document.documentElement.style.setProperty("--map-height", fallbackMapHeight() + "px");
+  }
+  const map = L.map("map", { zoomControl: true, attributionControl: true }).setView(CENTER, 13);
+  const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     attribution: "&copy; OpenStreetMap contributors",
-    subdomains: "abc", maxZoom: 19, crossOrigin: true
-  });
-  tiles.on("tileerror", (e) => {
-    const img = e.tile; if (!img || img.dataset.retried === "1") return;
-    img.dataset.retried = "1";
-    if (e.coords) img.src = "https://" + ["a","b","c"][Math.floor(Math.random()*3)] + ".tile.openstreetmap.org/" + e.coords.z + "/" + e.coords.x + "/" + e.coords.y + ".png";
+    maxZoom: 19
   });
   tiles.addTo(map);
-  function invalidate(){ map.invalidateSize({animate:false}); }
+  function invalidate(){ try { map.invalidateSize({animate:false}); } catch (e) {} }
   requestAnimationFrame(invalidate);
   setTimeout(invalidate, 200);
   setTimeout(invalidate, 800);
   if (window.ResizeObserver) new ResizeObserver(invalidate).observe(document.getElementById("map"));
   window.mapInvalidate = invalidate;
   window.addEventListener("orientationchange", function(){ setTimeout(invalidate, 50); setTimeout(invalidate, 250); setTimeout(invalidate, 800); });
-  window.addEventListener("resize", invalidate);
+  window.addEventListener("resize", function(){
+    if (!document.documentElement.style.getPropertyValue("--map-height")) window.setMapHeight(fallbackMapHeight());
+    invalidate();
+  });
   const markers = {}, anns = {};
   let state = { positions:{}, history:[], announcements:[] };
   let live = { online:false, count:0, talker:null, channel:"ช่องหลัก", tx:"00:00", transmitting:false };
@@ -161,12 +203,17 @@
     const box = document.getElementById("talker");
     if (live.talker) {
       box.hidden = false;
+      box.classList.remove("is-hidden");
       box.innerHTML = "<div><b>🎙️ "+escapeHtml(live.talker)+"</b><div>กำลังพูด · "+escapeHtml(live.channel)+"</div></div><div class='timer'>"+live.tx+"</div>";
-    } else box.hidden = true;
+    } else {
+      box.hidden = true;
+      box.classList.add("is-hidden");
+      box.innerHTML = "";
+    }
     const hist = document.getElementById("history");
-    hist.innerHTML = state.history.length ? state.history.map((e,i) =>
+    hist.innerHTML = state.history.length ? state.history.map((e) =>
       '<button class="row" type="button" data-who="'+escapeHtml(e.callsign)+'" data-lat="'+(e.lat||"")+'" data-lng="'+(e.lng||"")+'"><time>'+fmt(e.at)+'</time>'+escapeHtml(e.callsign)+" — "+escapeHtml(e.channel)+(e.lat==null?" · ไม่มีพิกัด":"")+"</button>"
-    ).join("") : '<p style="margin:.4rem .6rem;color:var(--muted)">ยังไม่มีรายการ</p>';
+    ).join("") : '<p class="muted">ยังไม่มีรายการ</p>';
     hist.querySelectorAll(".row").forEach(btn => btn.onclick = () => {
       const who = btn.getAttribute("data-who");
       const p = state.positions[who];
@@ -177,7 +224,7 @@
     const al = document.getElementById("announcements");
     al.innerHTML = state.announcements.length ? state.announcements.map(a =>
       '<button class="row" type="button" data-lat="'+(a.lat||"")+'" data-lng="'+(a.lng||"")+'"><time>'+fmt(a.at)+'</time><strong class="'+(a.priority?"priority":"")+'">'+(a.priority?"ด่วน · ":"")+escapeHtml(a.from)+'</strong><div>'+escapeHtml(a.text)+'</div></button>'
-    ).join("") : '<p style="margin:.4rem .6rem;color:var(--muted)">ยังไม่มีประกาศ</p>';
+    ).join("") : '<p class="muted">ยังไม่มีประกาศ</p>';
     al.querySelectorAll(".row").forEach(btn => btn.onclick = () => {
       const lat = Number(btn.getAttribute("data-lat")), lng = Number(btn.getAttribute("data-lng"));
       if (Number.isFinite(lat) && Number.isFinite(lng)) map.flyTo([lat,lng], Math.max(map.getZoom(),15), {duration:.7});
@@ -200,6 +247,7 @@
       else anns[a.id] = L.marker([a.lat,a.lng], {icon:ic}).addTo(map);
     });
     Object.keys(anns).forEach(k => { if(!aseen.has(k)){ anns[k].remove(); delete anns[k]; } });
+    invalidate();
   }
   let lastTalker = null;
   window.applyDispatch = function(raw){
@@ -207,7 +255,6 @@
       const data = typeof raw === "string" ? JSON.parse(raw) : raw;
       if (data.state) state = data.state;
       if (data.live) {
-        const prev = live.talker;
         live = Object.assign(live, data.live);
         if (live.talker && live.talker !== lastTalker && state.positions[live.talker]) {
           const p = state.positions[live.talker];
