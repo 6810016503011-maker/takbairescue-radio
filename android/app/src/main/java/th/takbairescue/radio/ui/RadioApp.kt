@@ -849,6 +849,11 @@ fun AdminScreen(ui: RadioUiState, back: () -> Unit) {
                 OutlinedButton({ scope.launch { result = RadioController.adminPower(null, true) } }) { Text("เปิดทุกเครื่อง") }
             }
             Text("คำสั่งเปิด/ปิดใช้กับแอป TAKBAIRESCUEPOC เท่านั้น (เว็บไม่รับคำสั่งนี้)", fontSize = 12.sp, color = Color.Gray)
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton({ scope.launch { result = RadioController.submitProblemReport() } }, Modifier.fillMaxWidth()) {
+                Text("ส่งรายงานปัญหา")
+            }
+            Text("ส่งเหตุผลที่เครื่องปิดเองและบันทึกข้อผิดพลาดให้ผู้ดูแลดูในหน้าเว็บ (ศูนย์ผู้ดูแล › ดูรายงานปัญหา) ไม่มีรหัสผ่านหรือโทเคนในรายงาน", fontSize = 12.sp, color = Color.Gray)
             Spacer(Modifier.height(8.dp))
             ui.members.filter { !it.isLocal && it.role != MemberRole.ZELLO }.forEach { m ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {

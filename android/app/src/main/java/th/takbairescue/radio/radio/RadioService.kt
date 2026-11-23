@@ -31,6 +31,7 @@ import th.takbairescue.radio.R
 import th.takbairescue.radio.core.ConnectionState
 import th.takbairescue.radio.core.PttArbiter
 import th.takbairescue.radio.core.channelCopy
+import th.takbairescue.radio.CrashLog
 import th.takbairescue.radio.ptt.HardwareInputs
 
 /**
@@ -45,6 +46,7 @@ class RadioService : Service() {
     private var notifyJob: Job? = null
     private var inputs: HardwareInputs? = null
     private var micType = false
+    private var mediaHold: SilentMediaHold? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,6 +54,7 @@ class RadioService : Service() {
         super.onCreate()
         RadioController.init(this)
         createChannels(this)
+        instance = this
         running = true
     }
 
@@ -64,6 +67,8 @@ class RadioService : Service() {
         val background = intent == null || intent.getBooleanExtra(EXTRA_BACKGROUND, false)
         goForeground(background)
         acquireLocks()
+        if (mediaHold == null) mediaHold = SilentMediaHold(this).also { it.start() }
+        WatchdogReceiver.schedule(this)
         watchNetwork()
         if (inputs == null) inputs = HardwareInputs(this).also { it.start() }
         if (notifyJob == null) notifyJob = RadioController.scope.launch {
@@ -78,18 +83,20 @@ class RadioService : Service() {
 
     private fun goForeground(background: Boolean) {
         val n = buildNotification()
-        // A service started from the background never gets the mic (Android 11+ while-in-use rule).
-        val canMic = RadioController.micGranted() && !(background && Build.VERSION.SDK_INT >= 30)
+        // Microphone type is only legal while the UI is visible (Android 11+ while-in-use).
+        // Never request it from a sticky restart, watchdog, or a delayed retry, or the
+        // system/vivo may crash the process with ForegroundServiceStartNotAllowedException.
+        val wantMic = RadioController.micGranted() && RadioController.uiVisible && !background && Build.VERSION.SDK_INT >= 30
         var types = 0
         if (Build.VERSION.SDK_INT >= 29) types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        if (Build.VERSION.SDK_INT >= 30 && canMic) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        if (wantMic) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, n, types)
-            micType = canMic
-            micActive = canMic || Build.VERSION.SDK_INT < 30
+            micType = wantMic
+            micActive = wantMic || Build.VERSION.SDK_INT < 30
         } catch (e: Exception) {
-            // Started from the background (sticky restart / boot): Android refuses the mic type.
-            Log.w(TAG, "mic FGS refused, listen-only", e)
+            Log.w(TAG, "mic FGS refused, mediaPlayback only", e)
+            CrashLog.record(e, fatal = false, where = "goForeground-mic")
             micType = false
             micActive = Build.VERSION.SDK_INT < 30
             try {
@@ -97,17 +104,23 @@ class RadioService : Service() {
                     if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
             } catch (e2: Exception) {
                 Log.w(TAG, "FGS refused", e2)
+                CrashLog.record(e2, fatal = false, where = "goForeground-media")
                 showTapToOpen(this)
                 if (!RadioController.prefs.wantOn) {
                     stopSelf()
                 } else {
                     RadioController.scope.launch {
-                        kotlinx.coroutines.delay(2_000)
-                        if (RadioController.prefs.wantOn && running) goForeground(false)
+                        delay(2_000)
+                        if (RadioController.prefs.wantOn && running) goForeground(true)
                     }
                 }
             }
         }
+    }
+
+    fun syncForegroundTypes() {
+        if (!running) return
+        goForeground(background = !RadioController.uiVisible)
     }
 
     @SuppressLint("WakelockTimeout")
@@ -184,8 +197,15 @@ class RadioService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Swiped away from Recents: keep the radio running (stopWithTask=false in the manifest).
         super.onTaskRemoved(rootIntent)
+        if (!RadioController.prefs.wantOn) return
+        WatchdogReceiver.schedule(this)
+        runCatching {
+            startForegroundService(Intent(this, RadioService::class.java).putExtra(EXTRA_BACKGROUND, true))
+        }.onFailure {
+            CrashLog.record(it, fatal = false, where = "onTaskRemoved")
+            runCatching { startService(Intent(this, RadioService::class.java).putExtra(EXTRA_BACKGROUND, true)) }
+        }
     }
 
     private fun stopRadioService() {
@@ -203,6 +223,9 @@ class RadioService : Service() {
         netCallback = null
         runCatching { wakeLock?.release() }; wakeLock = null
         runCatching { wifiLock?.release() }; wifiLock = null
+        mediaHold?.stop(); mediaHold = null
+        if (RadioController.prefs.wantOn) WatchdogReceiver.schedule(this)
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
@@ -217,6 +240,8 @@ class RadioService : Service() {
         const val EXTRA_BACKGROUND = "background"
         @Volatile var running = false
             private set
+        @Volatile private var instance: RadioService? = null
+        fun syncForegroundTypes() { instance?.syncForegroundTypes() }
         /** False after a background (boot / sticky) start until the user opens the app once. */
         @Volatile var micActive = false
             private set

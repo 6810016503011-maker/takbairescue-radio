@@ -67,6 +67,7 @@ class BackupChannel(
     private var playback: Playback? = null
     private var seq = 0L
     private var rxLevel = 0.0
+    private var lastMeterAt = 0L
 
     fun connect() {
         closed = false
@@ -77,8 +78,8 @@ class BackupChannel(
         closed = true
         wantMic = false
         stopMic()
-        retryJob?.cancel()
-        socket?.close(1000, "bye")
+        retryJob?.cancel(); retryJob = null
+        runCatching { socket?.close(1000, "bye") }
         socket = null
         playback?.close(); playback = null
         _state.value = BackupState()
@@ -110,8 +111,8 @@ class BackupChannel(
                     webSocket.send(JSONObject().put("type", "auth").put("ticket", ticket).toString())
                 }
             }
-            override fun onMessage(webSocket: WebSocket, text: String) { if (webSocket === socket) onControl(text) }
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) { if (webSocket === socket) onAudio(bytes.toByteArray()) }
+            override fun onMessage(webSocket: WebSocket, text: String) { if (webSocket === socket) runCatching { onControl(text) } }
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) { if (webSocket === socket) runCatching { onAudio(bytes.toByteArray()) } }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket)
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(webSocket)
         })
@@ -153,7 +154,11 @@ class BackupChannel(
         val p = playback ?: Playback().also { playback = it }
         p.play(pcm)
         rxLevel = LevelMeter.smoothLevel(rxLevel, LevelMeter.rmsToDisplay(MuLaw.frameRms(pcm)))
-        _state.update { it.copy(rx = rxLevel, tx = 0.0, status = if (transmitting) it.status else BackupStatus.RECEIVING) }
+        val now = System.currentTimeMillis()
+        if (now - lastMeterAt >= 200) {
+            lastMeterAt = now
+            _state.update { it.copy(rx = rxLevel, tx = 0.0, status = if (transmitting) it.status else BackupStatus.RECEIVING) }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -199,7 +204,10 @@ class BackupChannel(
 
     private fun stopMic() {
         transmitting = false
-        capture?.interrupt(); capture = null
+        val cap = capture
+        capture = null
+        cap?.interrupt()
+        runCatching { cap?.join(500) }
         _state.update { it.copy(tx = 0.0, rx = 0.0) }
     }
 
@@ -258,6 +266,6 @@ class BackupChannel(
         }, "backup-playback").also { it.start() }
 
         fun play(pcm: ShortArray) { if (!queue.offer(pcm)) { queue.poll(); queue.offer(pcm) } }
-        fun close() { running = false; thread.interrupt() }
+        fun close() { running = false; thread.interrupt(); runCatching { thread.join(500) } }
     }
 }

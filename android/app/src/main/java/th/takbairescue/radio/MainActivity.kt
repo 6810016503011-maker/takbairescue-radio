@@ -97,7 +97,8 @@ class MainActivity : ComponentActivity() {
         RadioController.uiVisible = true
         // Re-promote the service with the microphone type now that we are in the foreground
         // (after a boot / sticky restart it was listen-only).
-        if (RadioService.running && !RadioService.micActive) RadioService.start(this)
+        if (RadioService.running) RadioService.syncForegroundTypes()
+        else if (RadioController.prefs.wantOn) RadioService.start(this)
         resumeRadioIfNeeded()
     }
 
