@@ -96,6 +96,9 @@ data class RadioUiState(
     val announcement: PendingAnnouncement? = null,
     val updateVersion: String? = null,
     val updateUrl: String? = null,
+    val updateMandatory: Boolean = false,
+    val updateBusy: Boolean = false,
+    val updateError: String? = null,
 )
 
 /**
@@ -239,7 +242,7 @@ object RadioController : LiveKitEngine.Listener {
         prefs.session = ""
         powerOff()
         if (s.isNotEmpty()) scope.launch { api().logout(s) }
-        _ui.update { RadioUiState(channel = it.channel, updateVersion = it.updateVersion, updateUrl = it.updateUrl) }
+        _ui.update { RadioUiState(channel = it.channel, updateVersion = it.updateVersion, updateUrl = it.updateUrl, updateMandatory = it.updateMandatory, updateBusy = it.updateBusy, updateError = it.updateError) }
     }
 
     private fun stopEverything() {
@@ -405,44 +408,63 @@ object RadioController : LiveKitEngine.Listener {
     }
 
     private var updateJob: Job? = null
+    private var manifestEtag: String? = null
+    private var dismissedUpdateVersion: String? = null
 
     private fun startUpdateCheck() {
         if (updateJob?.isActive == true) return
         updateJob = scope.launch {
             while (isActive) {
                 runCatching { checkAppUpdate() }
-                delay(12 * 60 * 60 * 1000L)
+                delay(60 * 60 * 1000L)
             }
         }
     }
 
+    /** Called from MainActivity when the app is opened or returns to the foreground. */
+    fun onAppOpened() {
+        dismissedUpdateVersion = null
+        scope.launch { runCatching { checkAppUpdate() } }
+    }
+
     private suspend fun checkAppUpdate() {
-        val body = api().appManifest() ?: return
-        val latest = body.optString("latest")
-        val newer = newerApkVersion(latest, th.takbairescue.radio.BuildConfig.VERSION_NAME) ?: return
-        val url = api().base + "/app/" + latest
-        _ui.update { it.copy(updateVersion = newer, updateUrl = url) }
+        val (body, etag) = api().appManifest(manifestEtag)
+        if (etag != null) manifestEtag = etag
+        if (body != null) offerUpdate(body)
+    }
+
+    private fun offerUpdate(body: org.json.JSONObject) {
+        val offer = AppUpdate.offerFrom(
+            body,
+            th.takbairescue.radio.BuildConfig.VERSION_CODE,
+            th.takbairescue.radio.BuildConfig.VERSION_NAME,
+            api().base,
+            dismissedUpdateVersion,
+        ) ?: return
+        _ui.update {
+            it.copy(updateVersion = offer.version, updateUrl = offer.url, updateMandatory = offer.mandatory, updateError = null)
+        }
     }
 
     fun dismissUpdate() {
-        _ui.update { it.copy(updateVersion = null, updateUrl = null) }
+        dismissedUpdateVersion = _ui.value.updateVersion
+        _ui.update { it.copy(updateVersion = null, updateUrl = null, updateMandatory = false, updateBusy = false, updateError = null) }
     }
 
-    /** Compare TAKBAIRESCUEPOC-x.y.z.apk against the running versionName. */
-    internal fun newerApkVersion(latestName: String, current: String): String? {
-        val ver = Regex("""TAKBAIRESCUEPOC-([0-9]+(?:\.[0-9]+)*)\.apk""").find(latestName)?.groupValues?.get(1) ?: return null
-        return if (compareVersions(ver, current) > 0) ver else null
-    }
-
-    private fun compareVersions(a: String, b: String): Int {
-        val left = a.split('.').map { it.toIntOrNull() ?: 0 }
-        val right = b.split('.').map { it.toIntOrNull() ?: 0 }
-        val n = maxOf(left.size, right.size)
-        for (i in 0 until n) {
-            val d = left.getOrElse(i) { 0 } - right.getOrElse(i) { 0 }
-            if (d != 0) return d
+    fun installUpdate(context: android.content.Context) {
+        val url = _ui.value.updateUrl ?: return
+        if (_ui.value.updateBusy) return
+        _ui.update { it.copy(updateBusy = true, updateError = null) }
+        scope.launch {
+            val error = AppUpdateInstaller.downloadAndInstall(context, url)
+            _ui.update { it.copy(updateBusy = false, updateError = error) }
         }
-        return 0
+    }
+
+    /** Compare TAKBAIRESCUEPOC-x.y.z.apk against the running versionName. Kept for tests and older callers. */
+    internal fun newerApkVersion(latestName: String, current: String): String? {
+        val ver = AppUpdate.versionFromApkName(latestName) ?: return null
+        return if (AppUpdate.compareVersions(ver, current) > 0) ver else null
     }
 
     private fun startInbox() {
@@ -460,6 +482,7 @@ object RadioController : LiveKitEngine.Listener {
         runCatching { ProfileStore.refresh(api(), token) }
         val body = api().getDispatch(token) ?: return
         lastDispatch = body
+        offerUpdate(body)
         val me = current?.identity
         val arr = body.optJSONArray("announcements") ?: JSONArray()
         var pending: PendingAnnouncement? = null

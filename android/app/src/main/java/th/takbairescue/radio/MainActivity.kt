@@ -92,6 +92,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        RadioController.onAppOpened()
+    }
+
     override fun onResume() {
         super.onResume()
         RadioController.uiVisible = true

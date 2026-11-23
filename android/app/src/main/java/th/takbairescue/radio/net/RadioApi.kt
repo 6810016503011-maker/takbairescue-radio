@@ -67,7 +67,25 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
         runCatching { get(url.trimEnd('/') + "/health") }
     }
 
-    suspend fun appManifest(): JSONObject? = runCatching { get("$base/app/manifest.json") }.getOrNull()
+    /**
+     * Conditional GET of /app/manifest.json. Returns (body, etag).
+     * body is null on 304 or error; etag is the latest known tag.
+     */
+    suspend fun appManifest(etag: String? = null): Pair<JSONObject?, String?> = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url("$base/app/manifest.json")
+            .header("accept", "application/json")
+            .header("Cache-Control", "no-cache")
+        if (!etag.isNullOrBlank()) builder.header("If-None-Match", etag)
+        runCatching {
+            client.newCall(builder.build()).execute().use { res ->
+                val next = res.header("etag") ?: etag
+                if (res.code == 304) return@use (null to next)
+                val body = runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull()
+                body to next
+            }
+        }.getOrElse { null to etag }
+    }
+
 
     suspend fun setup(): SetupInfo? = runCatching {
         val o = get("$base/api/radio-setup") ?: return@runCatching null
