@@ -252,7 +252,7 @@ class LiveKitEngine(
                 val t = event.track
                 if (t is RemoteAudioTrack) {
                     attachRx(t)
-                    if (event.participant !== r.localParticipant) {
+                    if (event.participant.identity?.value != identity) {
                         ReplayRecorder.notifyLiveReceive(true)
                         ReplayRecorder.start(event.participant.identity?.value ?: "ไม่ทราบชื่อ")
                     }
