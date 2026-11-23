@@ -10,6 +10,13 @@ import { busyIdentity, localMayTransmit, pttAllowed, type FloorTalker } from "@/
 import { canTransmitOverRadio, type RadioConnectionState } from "@/lib/radio-console-state";
 import { mapLiveKitConnection, micEnabledForPtt, radioLoginErrorMessage } from "@/lib/radio-access";
 import {
+  RECONNECTING_MESSAGE,
+  connectErrorMessage,
+  disconnectErrorMessage,
+  jwtSecondsLeft,
+  reconnectDelayMs,
+} from "@/lib/radio-link-errors";
+import {
   forgetSession,
   logoutRadioSession,
   readRememberedSession,
@@ -51,8 +58,6 @@ export type RadioMember = {
 };
 
 const MIC_DENIED = "ไม่ได้รับอนุญาตให้ใช้ไมโครโฟน จึงรับฟังได้อย่างเดียว";
-const CONNECT_FAILED = "เชื่อมต่อระบบวิทยุไม่สำเร็จ";
-const LINK_LOST = "การเชื่อมต่อวิทยุขาด";
 
 export function useLiveKitRadio({
   noiseSuppression,
@@ -104,6 +109,10 @@ export function useLiveKitRadio({
   const voxHardwareRef = useRef<VoxHardware | null>(null);
   const resultRef = useRef<RadioTokenSuccess | null>(null);
   const reconnectsRef = useRef(0);
+  const wantOnRef = useRef(false);
+  const lastConnectErrorRef = useRef<unknown>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const requestReconnectRef = useRef<(error?: unknown) => void>(() => undefined);
   endedRef.current = onRemoteTransmissionEnded;
   kickedRef.current = onKicked;
 
@@ -180,6 +189,11 @@ export function useLiveKitRadio({
   }, []);
 
   const powerOff = useCallback(async () => {
+    wantOnRef.current = false;
+    if (reconnectTimerRef.current != null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     closingRef.current = true;
     pttHeldRef.current = false;
     voxLiveRef.current = false;
@@ -214,6 +228,10 @@ export function useLiveKitRadio({
       setRole(result.role);
       setIsAdmin(result.admin);
       setSessionToken(result.token);
+      if (result.session) {
+        sessionRef.current = result.session;
+        rememberSession(result.session);
+      }
       const connected = await connectRoom({
         result,
         roomRef,
@@ -230,15 +248,19 @@ export function useLiveKitRadio({
         powerOff,
         onEnded: (event) => endedRef.current?.(event),
         onKicked: () => {
+          wantOnRef.current = false;
           forgetSession();
           kickedRef.current?.();
         },
+        onConnectFailed: (error) => {
+          lastConnectErrorRef.current = error;
+        },
+        onUnexpectedDisconnect: (reason) => {
+          lastConnectErrorRef.current = reason;
+          requestReconnectRef.current(reason);
+        },
       });
       if (!connected) return false;
-      if (result.session) {
-        sessionRef.current = result.session;
-        rememberSession(result.session);
-      }
       const micReady = await primeMicrophone(noiseRef.current);
       if (!micReady) setStatusMessage(MIC_DENIED);
       reconnectsRef.current = 0;
@@ -263,16 +285,20 @@ export function useLiveKitRadio({
           setLoginError(radioLoginErrorMessage(result.error));
           return false;
         }
+        wantOnRef.current = true;
         const connected = await connectResult(result);
         if (!connected) {
-          setLoginError(CONNECT_FAILED);
+          setLoginError(connectErrorMessage(lastConnectErrorRef.current));
+          requestReconnectRef.current(lastConnectErrorRef.current);
           return false;
         }
         return true;
       } catch (error) {
         console.error(error);
-        setLoginError(CONNECT_FAILED);
-        await powerOff();
+        lastConnectErrorRef.current = error;
+        setLoginError(connectErrorMessage(error));
+        wantOnRef.current = true;
+        requestReconnectRef.current(error);
         return false;
       } finally {
         setPending(false);
@@ -291,7 +317,15 @@ export function useLiveKitRadio({
         forgetSession();
         return false;
       }
-      return await connectResult(result);
+      wantOnRef.current = true;
+      const connected = await connectResult(result);
+      if (!connected) {
+        setLoginError(connectErrorMessage(lastConnectErrorRef.current));
+        setStatusMessage(connectErrorMessage(lastConnectErrorRef.current));
+        requestReconnectRef.current(lastConnectErrorRef.current);
+        return false;
+      }
+      return true;
     } catch (error) {
       console.error(error);
       forgetSession();
@@ -404,6 +438,80 @@ export function useLiveKitRadio({
       void room?.disconnect();
     };
   }, [refreshFloor]);
+
+
+  const scheduleReconnect = useCallback(
+    (error?: unknown) => {
+      if (!wantOnRef.current || closingRef.current) return;
+      if (roomRef.current && liveKitStateRef.current === "connected") return;
+      if (reconnectTimerRef.current != null) return;
+      const attempt = reconnectsRef.current;
+      const reason = error ?? lastConnectErrorRef.current;
+      const delay = reconnectDelayMs(attempt, reason);
+      reconnectsRef.current = attempt + 1;
+      applySession(true, "reconnecting");
+      setStatusMessage(delay >= 15 * 60 * 1000 ? disconnectErrorMessage(reason) : RECONNECTING_MESSAGE);
+      reconnectTimerRef.current = window.setTimeout(() => {
+        reconnectTimerRef.current = null;
+        void (async () => {
+          if (!wantOnRef.current || closingRef.current) return;
+          const saved = sessionRef.current || readRememberedSession();
+          const cached = resultRef.current;
+          let ok = false;
+          if (cached && jwtSecondsLeft(cached.token) > 600) {
+            ok = await connectResult(cached);
+          } else if (saved) {
+            const result = await restoreRadioSession(saved);
+            if (result.ok) ok = await connectResult(result);
+          }
+          if (ok) {
+            setLoginError(null);
+            setStatusMessage(null);
+            return;
+          }
+          setLoginError(connectErrorMessage(lastConnectErrorRef.current));
+          setStatusMessage(disconnectErrorMessage(lastConnectErrorRef.current));
+          scheduleReconnect(lastConnectErrorRef.current);
+        })();
+      }, delay);
+    },
+    [applySession, connectResult],
+  );
+  requestReconnectRef.current = scheduleReconnect;
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (!wantOnRef.current || roomRef.current) return;
+      if (reconnectTimerRef.current != null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      requestReconnectRef.current(lastConnectErrorRef.current);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  useEffect(() => {
+    if (!powered) return;
+    const id = window.setInterval(() => {
+      const saved = sessionRef.current || readRememberedSession();
+      if (!saved) return;
+      const left = jwtSecondsLeft(identityRef.current.token);
+      if (left > 20 * 60) return;
+      void restoreRadioSession(saved).then((result) => {
+        if (!result.ok) return;
+        identityRef.current = { identity: result.identity, role: result.role, token: result.token };
+        resultRef.current = result;
+        setSessionToken(result.token);
+        if (result.session) {
+          sessionRef.current = result.session;
+          rememberSession(result.session);
+        }
+      });
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [powered]);
 
   const getMeterTracks = useCallback(() => readMeterTracks(roomRef.current), []);
 
@@ -640,6 +748,8 @@ async function connectRoom(input: {
   powerOff: () => Promise<void>;
   onEnded: (event: { identity: string; transmissionId?: string }) => void;
   onKicked: () => void;
+  onConnectFailed: (error: unknown) => void;
+  onUnexpectedDisconnect: (reason: unknown) => void;
 }): Promise<boolean> {
   if (input.roomRef.current) await input.powerOff();
   const { DisconnectReason, Room, RoomEvent, Track } = await import("livekit-client");
@@ -674,8 +784,9 @@ async function connectRoom(input: {
       input.applySession(false, "disconnected");
       return;
     }
-    input.setStatusMessage(LINK_LOST);
-    input.applySession(false, "disconnected");
+    input.setStatusMessage(disconnectErrorMessage(reason));
+    input.applySession(true, "reconnecting");
+    input.onUnexpectedDisconnect(reason);
   });
   room.on(RoomEvent.TrackSubscribed, (track) => {
     attachRemoteAudio(track, input.volumeRef.current, false);
@@ -739,12 +850,12 @@ async function connectRoom(input: {
     return true;
   } catch (error) {
     console.error(error);
+    input.onConnectFailed(error);
     input.closingRef.current = true;
     input.roomRef.current = null;
     await room.disconnect().catch(() => undefined);
     input.closingRef.current = false;
-    input.applySession(false, "disconnected");
-    input.setCallsign(null);
+    input.applySession(true, "disconnected");
     return false;
   }
 }

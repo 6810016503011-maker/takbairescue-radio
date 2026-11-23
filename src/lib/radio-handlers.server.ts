@@ -18,7 +18,7 @@ import {
   secretMatches,
   validateSetupDraft,
 } from "@/lib/radio-auth.server";
-import { getRadioRepository } from "@/lib/radio-repository";
+import { getRadioRepository, radioKvHealth } from "@/lib/radio-repository";
 import { SESSION_TTL_MS } from "@/lib/radio-types";
 
 export const SESSION_COOKIE = "radio_session";
@@ -31,6 +31,86 @@ const WINDOW_MS = 15 * 60 * 1000;
 export function rejectMethod(allow: string): Response {
   return methodNotAllowed(allow);
 }
+
+export async function handleRadioHealth(_request: Request): Promise<Response> {
+  let configured = false;
+  let room = "";
+  let livekitHost = "";
+  try {
+    const state = await getRadioRepository().read();
+    const config = resolveEffectiveConfig(state);
+    configured = Boolean(config.livekitUrl && config.apiKey && config.apiSecret);
+    room = config.configured ? config.room : "";
+    try {
+      livekitHost = config.livekitUrl ? new URL(config.livekitUrl).host : "";
+    } catch {
+      livekitHost = "";
+    }
+  } catch (error) {
+    console.error("health config read failed", error);
+  }
+  const bridge = await probeBridge(process.env["ZELLO_BRIDGE_URL"] ?? "");
+  const minutesQuota =
+    bridge.livekitError === "minutes_quota" ||
+    /minutes limit exceeded|connection minutes/i.test(String(bridge.livekitError ?? ""));
+  return jsonResponse(
+    {
+      ok: true,
+      service: "takbairescue-radio",
+      configured,
+      room,
+      livekitHost,
+      kv: radioKvHealth(),
+      bridge,
+      minutesQuota,
+    },
+    200,
+  );
+}
+
+async function probeBridge(rawUrl: string): Promise<{
+  configured: boolean;
+  reachable: boolean;
+  ok: boolean | null;
+  livekit: string | null;
+  zello: string | null;
+  livekitError: string | null;
+}> {
+  const url = publicBridgeStatusUrl(rawUrl);
+  if (!url) {
+    return { configured: false, reachable: false, ok: null, livekit: null, zello: null, livekitError: null };
+  }
+  try {
+    const response = await fetch(url, { method: "GET", signal: AbortSignal.timeout(5000) });
+    const body = (await response.json()) as Record<string, unknown>;
+    return {
+      configured: true,
+      reachable: true,
+      ok: body["ok"] === true,
+      livekit: typeof body["livekit"] === "string" ? body["livekit"] : null,
+      zello: typeof body["zello"] === "string" ? body["zello"] : null,
+      livekitError: typeof body["livekitError"] === "string" ? body["livekitError"] : null,
+    };
+  } catch {
+    return { configured: true, reachable: false, ok: null, livekit: null, zello: null, livekitError: null };
+  }
+}
+
+function publicBridgeStatusUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    url.pathname = "/status";
+    url.search = "";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 
 export async function handleRadioSetup(request: Request): Promise<Response> {
   if (request.method === "GET") return setupStatus();

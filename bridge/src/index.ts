@@ -7,11 +7,20 @@ import { CrossPatch } from "./patch.js";
 import { codecHeaderBase64 } from "./packets.js";
 import { createSnapshot, startStatusServer, type DebugToneInput, type DebugToneResult, type LinkState } from "./status.js";
 import { ZelloSession } from "./zello-session.js";
+import { listOtherParticipants } from "./livekit-demand.js";
+import {
+  LIVEKIT_POLL_MS,
+  QUOTA_BACKOFF_MS,
+  isMinutesQuotaError,
+  shouldStayConnected,
+  superviseDelayMs,
+} from "./reconnect.js";
 
 const startedAt = Date.now();
 let livekit: LinkState = "disconnected";
 let zello: LinkState | "online" | "offline" = "disconnected";
 let floor: Floor = { holder: "idle" };
+let livekitError: string | null = null;
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -40,6 +49,7 @@ async function main(): Promise<void> {
         speaker: floor.holder === "zello" ? floor.speaker : null,
         livekitSpeaker: floor.holder === "livekit" ? floor.speaker : null,
         startedAt,
+        livekitError,
       }),
     {
       debugToken: process.env["DEBUG_TONE_TOKEN"]?.trim() || config.livekitSecret,
@@ -47,7 +57,7 @@ async function main(): Promise<void> {
     },
   );
   await Promise.all([
-    supervise(abort.signal, "livekit", (signal) => runLiveKit(config, signal)),
+    runLiveKitDemand(config, abort.signal),
     supervise(abort.signal, "zello", (signal) => runZello(config, signal)),
   ]);
 }
@@ -183,6 +193,7 @@ async function runLiveKit(config: BridgeConfig, signal: AbortSignal): Promise<vo
   const session = new LiveKitSession(config, {
     onReady: () => {
       livekit = "connected";
+      livekitError = null;
     },
     onTalkStart: (speaker, priority) => patch.livekitStart(speaker, priority),
     onPcm: (speaker, pcm) => patch.livekitFrame(speaker, pcm),
@@ -248,10 +259,77 @@ async function supervise(
     } catch (error) {
       if (signal.aborted) return;
       console.error(`${name} disconnected`, error);
-      const delay = Math.min(30_000, 1000 * 2 ** attempt);
+      const wait = superviseDelayMs(error, attempt);
       attempt += 1;
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await new Promise((resolve) => setTimeout(resolve, wait));
     }
+  }
+}
+
+
+async function runLiveKitDemand(config: BridgeConfig, signal: AbortSignal): Promise<void> {
+  let child: AbortController | null = null;
+  let task: Promise<void> | null = null;
+  let lastNeededAt = 0;
+  let quotaUntil = 0;
+
+  const stop = async () => {
+    child?.abort();
+    await task?.catch(() => undefined);
+    child = null;
+    task = null;
+  };
+
+  const start = () => {
+    if (task || signal.aborted) return;
+    const next = new AbortController();
+    const onParentAbort = () => next.abort();
+    signal.addEventListener("abort", onParentAbort, { once: true });
+    child = next;
+    task = runLiveKit(config, next.signal)
+      .catch((error) => {
+        if (next.signal.aborted) return;
+        console.error("livekit disconnected", error);
+        if (isMinutesQuotaError(error)) {
+          livekitError = "minutes_quota";
+          quotaUntil = Date.now() + QUOTA_BACKOFF_MS;
+          console.error(`LiveKit minutes quota exceeded; backing off ${QUOTA_BACKOFF_MS / 60000} minutes`);
+        } else {
+          livekitError = "disconnected";
+        }
+      })
+      .finally(() => {
+        signal.removeEventListener("abort", onParentAbort);
+        if (child === next) {
+          child = null;
+          task = null;
+        }
+      });
+  };
+
+  try {
+    while (!signal.aborted) {
+      let others: string[] = [];
+      try {
+        others = await listOtherParticipants(config);
+      } catch (error) {
+        console.warn("LiveKit participant list failed", error);
+      }
+      const now = Date.now();
+      if (others.length > 0) lastNeededAt = now;
+      const decision = shouldStayConnected({ otherIdentities: others, lastNeededAt, now });
+      if (decision.needed && now >= quotaUntil) start();
+      else if (!decision.stay) await stop();
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, LIVEKIT_POLL_MS);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+    }
+  } finally {
+    await stop();
   }
 }
 

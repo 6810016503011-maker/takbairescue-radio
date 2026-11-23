@@ -7,6 +7,7 @@ import {
 import { createLiveKitParticipantToken, DEFAULT_RADIO_ROOM } from "@/lib/livekit-token.server";
 import { getRadioRepository, type RadioRepository } from "@/lib/radio-repository";
 import { hashSecret, randomToken, sha256, verifySecret } from "@/lib/secret-hash";
+import { signOperatorSession, verifyOperatorSession } from "@/lib/radio-session-token";
 import {
   MIN_ADMIN_PIN_LENGTH,
   MIN_PRIORITY_CODE_LENGTH,
@@ -233,13 +234,18 @@ export async function authenticateOperator(
     identity,
     { role, admin },
   );
-  const session = randomToken();
-  const sessionKey = sha256(session);
   const expiresAt = Date.now() + SESSION_TTL_MS;
-  await repository.update((draft) => {
-    draft.sessions[sessionKey] = { identity, role, admin, expiresAt };
-    pruneSessions(draft, Date.now());
-  });
+  const session = issueSessionToken({ identity, role, admin, expiresAt, apiSecret: config.apiSecret });
+  // Best-effort KV write only: signed sessions still restore when the free-plan
+  // KV write quota (1000/day) is exhausted.
+  try {
+    await repository.update((draft) => {
+      draft.sessions[sha256(session)] = { identity, role, admin, expiresAt };
+      pruneSessions(draft, Date.now());
+    });
+  } catch (error) {
+    console.error("session persist failed", error);
+  }
   return {
     ok: true,
     token,
@@ -263,7 +269,8 @@ export async function restoreOperatorSession(
   if (!config.livekitUrl || !config.apiKey || !config.apiSecret) {
     return { ok: false, status: 503, error: "not_configured" };
   }
-  const record = state.sessions[sha256(session)];
+  const signed = verifyOperatorSession(session, config.apiSecret);
+  const record = signed ?? state.sessions[sha256(session)];
   if (!record || record.expiresAt <= Date.now()) {
     return { ok: false, status: 401, error: "invalid_request" };
   }
@@ -279,10 +286,25 @@ export async function restoreOperatorSession(
     record.identity,
     { role: record.role, admin: record.admin },
   );
-  await repository.update((draft) => {
-    const current = draft.sessions[sha256(session)];
-    if (current) current.expiresAt = Date.now() + SESSION_TTL_MS;
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  const nextSession = issueSessionToken({
+    identity: record.identity,
+    role: record.role,
+    admin: record.admin,
+    expiresAt,
+    apiSecret: config.apiSecret,
   });
+  // Refresh the signed session without requiring a KV write.
+  if (!signed) {
+    try {
+      await repository.update((draft) => {
+        const current = draft.sessions[sha256(session)];
+        if (current) current.expiresAt = expiresAt;
+      });
+    } catch (error) {
+      console.error("session refresh persist failed", error);
+    }
+  }
   return {
     ok: true,
     token,
@@ -291,7 +313,7 @@ export async function restoreOperatorSession(
     identity: record.identity,
     role: record.role,
     admin: record.admin,
-    session,
+    session: nextSession,
   };
 }
 
@@ -345,4 +367,18 @@ function publicHttpUrl(value: string): string | null {
   } catch {
     return null;
   }
+}
+
+function issueSessionToken(input: {
+  identity: string;
+  role: RadioRole;
+  admin: boolean;
+  expiresAt: number;
+  apiSecret: string;
+}): string {
+  if (!input.apiSecret) return randomToken();
+  return signOperatorSession(
+    { identity: input.identity, role: input.role, admin: input.admin, expiresAt: input.expiresAt },
+    input.apiSecret,
+  );
 }

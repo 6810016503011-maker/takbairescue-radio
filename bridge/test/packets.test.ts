@@ -153,5 +153,6 @@ describe("status", () => {
     assert.equal(snapshot.busy, true);
     assert.equal(snapshot.speaker, "สมชาย");
     assert.equal(snapshot.uptimeSeconds, 5);
+    assert.equal(snapshot.livekitError, null);
   });
 });
