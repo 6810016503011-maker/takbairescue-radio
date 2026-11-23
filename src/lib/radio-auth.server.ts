@@ -334,39 +334,22 @@ function pruneSessions(state: RadioState, now: number): void {
   }
 }
 
-export function publicSetupView(config: EffectiveRadioConfig, requestUrl?: string) {
+export function publicSetupView(config: EffectiveRadioConfig) {
   let livekitHost = "";
   try {
     livekitHost = config.livekitUrl ? new URL(config.livekitUrl).host : "";
   } catch {
     livekitHost = "";
   }
-  const renderUrl = publicWsUrl(process.env["BACKUP_WS_URL"] ?? "");
-  const workerUrl = requestUrl ? originToWs(requestUrl) : null;
-  const backupUrl = workerUrl ?? renderUrl;
-  const backupFallbackUrl =
-    workerUrl && renderUrl && workerUrl !== renderUrl ? renderUrl : null;
   return {
     configured: config.configured,
     room: config.configured ? config.room : "",
     livekitHost,
     needsPin: config.adminPin !== null,
     fromEnv: config.fromEnv,
-    backupUrl,
-    backupFallbackUrl,
+    backupUrl: publicWsUrl(process.env["BACKUP_WS_URL"] ?? ""),
     zelloUrl: publicHttpUrl(process.env["ZELLO_BRIDGE_URL"] ?? ""),
   };
-}
-
-function originToWs(requestUrl: string): string | null {
-  try {
-    const url = new URL(requestUrl);
-    const protocol = url.protocol === "http:" ? "ws:" : "wss:";
-    if (!url.host) return null;
-    return `${protocol}//${url.host}`;
-  } catch {
-    return null;
-  }
 }
 
 function publicWsUrl(value: string): string | null {

@@ -107,14 +107,11 @@ export function RadioConsole() {
   const [kickedNotice, setKickedNotice] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [backupUrl, setBackupUrl] = useState<string | null>(null);
-  const [backupFallbackUrl, setBackupFallbackUrl] = useState<string | null>(null);
   const [minutesQuota, setMinutesQuota] = useState(() => {
     if (typeof localStorage === "undefined") return false;
     const until = Number(localStorage.getItem("rescue-radio-quota-until") ?? 0);
     return Number.isFinite(until) && until > Date.now();
   });
-  // WebSocket is the permanent primary. Default on so we do not join LiveKit before /api/setup returns.
-  const [preferBackup, setPreferBackup] = useState(true);
   const [zelloUrl, setZelloUrl] = useState<string | null>(null);
   const [room, setRoom] = useState<string | null>(null);
   const [channel, setChannel] = useState<RadioChannel>("main");
@@ -130,7 +127,7 @@ export function RadioConsole() {
   const radio = useLiveKitRadio({
     noiseSuppression,
     volume,
-    preferBackup: preferBackup || minutesQuota,
+    preferBackup: minutesQuota,
     onKicked: () => {
       setKickedNotice("คุณถูกนำออกจากช่องโดยผู้ดูแล");
       setShowLogin(true);
@@ -163,7 +160,7 @@ export function RadioConsole() {
     powered: radio.powered || Boolean(radio.sessionToken),
     livekitConnected,
     backupAvailable: Boolean(backupUrl && radio.sessionToken),
-    preferBackup: preferBackup || minutesQuota,
+    preferBackup: minutesQuota,
     livekitStable,
     lastFailoverAt: lastFailoverAt.current,
   });
@@ -172,7 +169,6 @@ export function RadioConsole() {
   const backup = useBackupChannel({
     active: transport.useBackup,
     url: backupUrl,
-    fallbackUrl: backupFallbackUrl,
     room,
     token: radio.sessionToken,
     onEnded: (identity) => {
@@ -213,7 +209,6 @@ export function RadioConsole() {
     const applySetup = (body: {
       configured?: boolean;
       backupUrl?: unknown;
-      backupFallbackUrl?: unknown;
       zelloUrl?: unknown;
       room?: unknown;
       minutesQuota?: unknown;
@@ -223,18 +218,14 @@ export function RadioConsole() {
       if (cancelled) return;
       if (body.configured === false) setNeedsSetup(true);
       const nextBackup = typeof body.backupUrl === "string" ? body.backupUrl : null;
-      const nextFallback = typeof body.backupFallbackUrl === "string" ? body.backupFallbackUrl : null;
       const nextZello = typeof body.zelloUrl === "string" ? body.zelloUrl : null;
       setBackupUrl(nextBackup);
-      setBackupFallbackUrl(nextFallback);
       setZelloUrl(nextZello);
       setRoom(typeof body.room === "string" ? body.room : null);
-      const quota = body.minutesQuota === true;
-      const prefer = body.preferBackup === true || quota;
-      setMinutesQuota(quota);
-      setPreferBackup(prefer);
+      const prefer = body.minutesQuota === true || body.preferBackup === true;
+      setMinutesQuota(prefer);
       if (typeof localStorage !== "undefined") {
-        if (quota) {
+        if (prefer) {
           const until = typeof body.quotaUntil === "number" && body.quotaUntil > Date.now() ? body.quotaUntil : Date.now() + 30 * 24 * 60 * 60 * 1000;
           localStorage.setItem("rescue-radio-quota-until", String(until));
         } else {

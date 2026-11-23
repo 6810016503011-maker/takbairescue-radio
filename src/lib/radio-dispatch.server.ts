@@ -18,6 +18,7 @@ import { verifyParticipantToken } from "@/lib/radio-admin.server";
 import { resolveEffectiveConfig } from "@/lib/radio-auth.server";
 import { getRadioRepository, readKvJson, writeKvJson } from "@/lib/radio-repository";
 import { profileCallsign } from "@/lib/radio-profile.server";
+import { publicAppUpdateFields, readAppUpdateInfo } from "@/lib/app-update-info.server";
 
 const POST_LIMIT = 60;
 const WINDOW_MS = 60 * 1000;
@@ -41,10 +42,11 @@ async function getDispatch(request: Request): Promise<Response> {
   const auth = await authorize(tokenFromRequest(request));
   if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
   const state = await loadState();
+  const update = publicAppUpdateFields(await readAppUpdateInfo());
   if (!auth.admin) {
-    return jsonResponse({ ok: true, announcements: state.announcements, inbox: true }, 200);
+    return jsonResponse({ ok: true, announcements: state.announcements, inbox: true, ...update }, 200);
   }
-  return jsonResponse({ ok: true, ...state }, 200);
+  return jsonResponse({ ok: true, ...state, ...update }, 200);
 }
 
 async function postDispatch(request: Request): Promise<Response> {

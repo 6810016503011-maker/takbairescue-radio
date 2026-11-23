@@ -13,7 +13,6 @@ import type { RadioMember, RadioMemberRole } from "@/hooks/use-livekit-radio";
 export function useBackupChannel(input: {
   active: boolean;
   url: string | null;
-  fallbackUrl?: string | null;
   room: string | null;
   token: string;
   onEnded: (identity: string) => void;
@@ -41,7 +40,6 @@ export function useBackupChannel(input: {
     }
     const channel = new BackupChannel({
       url: input.url,
-      ...(input.fallbackUrl ? { fallbackUrl: input.fallbackUrl } : {}),
       room: `${input.room}-backup`,
       getTicket: async () => {
         const response = await fetch("/api/backup-ticket", {
@@ -97,7 +95,7 @@ export function useBackupChannel(input: {
       channel.disconnect();
       if (channelRef.current === channel) channelRef.current = null;
     };
-  }, [input.active, input.fallbackUrl, input.room, input.token, input.url]);
+  }, [input.active, input.room, input.token, input.url]);
 
   return {
     status,

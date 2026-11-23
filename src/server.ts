@@ -2,9 +2,10 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { resolveEffectiveConfig } from "./lib/radio-auth.server";
 import { applyWorkerEnvBindings } from "./lib/radio-kv";
-import { setRequestPlatformContext } from "./lib/radio-repository";
-import { RadioRoom } from "./lib/radio-room.do";
+import { getRadioRepository, setRequestPlatformContext } from "./lib/radio-repository";
+import { probeLiveKitFromServer } from "./lib/radio-link-status.server";
 import { applySecurityHeaders } from "./lib/security-headers";
 import { isAppDownloadPath, serveAppDownload } from "./lib/app-download";
 import { RadioRoom } from "./lib/radio-room.do";
@@ -57,16 +58,8 @@ export { RadioRoom };
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
-    const pathname = new URL(request.url).pathname;
-    const roomMatch = /^\/room\/([^/]+)$/.exec(pathname);
-    if (roomMatch && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
-      const namespace = (env as { RADIO_ROOM?: DurableObjectNamespace })?.RADIO_ROOM;
-      if (!namespace) return new Response("relay unavailable", { status: 503 });
-      const id = namespace.idFromName(decodeURIComponent(roomMatch[1] ?? ""));
-      return namespace.get(id).fetch(request);
-    }
     // Android APK download (/app/TAKBAIRESCUEPOC*.apk) from KV chunks; never touches the radio app.
-    if (isAppDownloadPath(pathname)) {
+    if (isAppDownloadPath(new URL(request.url).pathname)) {
       const waitUntil = (
         ctx as { waitUntil?: (p: Promise<unknown>) => void } | null
       )?.waitUntil?.bind(ctx);
@@ -89,9 +82,15 @@ export default {
       );
     }
   },
-  // Cron trigger kept so wrangler config is unchanged. LiveKit is no longer
-  // probed automatically; WebSocket is the permanent primary transport.
-  async scheduled(_event: unknown, _env: unknown, _ctx: { waitUntil: (p: Promise<unknown>) => void }) {
-    return;
+  async scheduled(_event: unknown, env: unknown, ctx: { waitUntil: (p: Promise<unknown>) => void }) {
+    applyWorkerEnvBindings(env);
+    setRequestPlatformContext(env);
+    ctx.waitUntil(
+      (async () => {
+        const state = await getRadioRepository().read();
+        const config = resolveEffectiveConfig(state);
+        await probeLiveKitFromServer(config);
+      })().catch((error) => console.error("scheduled livekit probe failed", error)),
+    );
   },
 };
