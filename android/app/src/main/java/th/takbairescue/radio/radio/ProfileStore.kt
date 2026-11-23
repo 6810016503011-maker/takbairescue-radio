@@ -1,10 +1,16 @@
 package th.takbairescue.radio.radio
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import th.takbairescue.radio.net.RadioApi
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 data class PublicProfile(
     val identity: String,
@@ -22,13 +28,25 @@ object ProfileStore {
     private val _mine = MutableStateFlow<PublicProfile?>(null)
     val mine: StateFlow<PublicProfile?> = _mine
 
-    fun get(identity: String?): PublicProfile? {
-        if (identity.isNullOrEmpty()) return null
-        return _profiles.value[identity] ?: _mine.value?.takeIf { it.identity == identity }
-    }
-
     private var lastBase = ""
     private var lastToken = ""
+    private val photoCache = ConcurrentHashMap<String, Bitmap>()
+
+    fun configure(base: String, token: String) {
+        if (base.isNotBlank()) lastBase = base.trimEnd('/')
+        if (token.isNotBlank()) lastToken = token
+    }
+
+    fun get(identity: String?): PublicProfile? {
+        if (identity.isNullOrEmpty()) return null
+        _profiles.value[identity]?.let { return it }
+        _mine.value?.takeIf { it.identity == identity }?.let { return it }
+        return _profiles.value.values.firstOrNull {
+            it.identity.equals(identity, ignoreCase = true) || it.callsign.equals(identity, ignoreCase = true)
+        } ?: _mine.value?.takeIf {
+            it.identity.equals(identity, ignoreCase = true) || it.callsign.equals(identity, ignoreCase = true)
+        }
+    }
 
     fun photoUrl(base: String, identity: String, version: Int, token: String): String {
         return "$base/api/radio-profile?photo=${enc(identity)}&token=${enc(token)}&v=$version"
@@ -37,6 +55,31 @@ object ProfileStore {
     fun photoUrl(identity: String, version: Int): String? {
         if (lastBase.isEmpty() || lastToken.isEmpty() || version <= 0) return null
         return photoUrl(lastBase, identity, version, lastToken)
+    }
+
+    fun decodeDataUrl(data: String): Bitmap? {
+        val comma = data.indexOf(',')
+        if (comma < 0 || !data.startsWith("data:image/")) return null
+        return runCatching {
+            val bytes = Base64.decode(data.substring(comma + 1), Base64.DEFAULT)
+            if (bytes.size < 12) return@runCatching null
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    suspend fun loadPhoto(identity: String, version: Int, api: RadioApi? = null): Bitmap? {
+        if (identity.isEmpty() || version <= 0) return null
+        val key = "$identity@$version"
+        photoCache[key]?.let { return it }
+        val token = lastToken
+        val client = api ?: if (lastBase.isNotEmpty()) RadioApi(lastBase) else return null
+        if (token.isEmpty()) return null
+        val bytes = runCatching { client.getProfilePhoto(token, identity, version) }.getOrNull() ?: return null
+        val bitmap = withContext(Dispatchers.IO) {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } ?: return null
+        photoCache[key] = bitmap
+        return bitmap
     }
 
     fun applyUpdate(o: JSONObject) {
@@ -58,8 +101,7 @@ object ProfileStore {
 
     suspend fun refresh(api: RadioApi, token: String) {
         if (token.isEmpty()) return
-        lastBase = api.base
-        lastToken = token
+        configure(api.base, token)
         val body = api.getProfiles(token) ?: return
         val mine = body.optJSONObject("profile")?.let { parse(it) }
         val map = LinkedHashMap<String, PublicProfile>()
@@ -76,6 +118,7 @@ object ProfileStore {
     }
 
     suspend fun save(api: RadioApi, token: String, fields: Map<String, Any?>): Result<PublicProfile> {
+        configure(api.base, token)
         val body = api.updateProfile(token, fields) ?: return Result.failure(IllegalStateException("save"))
         if (!body.optBoolean("ok")) {
             return Result.failure(IllegalStateException(body.optString("error").ifEmpty { "save" }))

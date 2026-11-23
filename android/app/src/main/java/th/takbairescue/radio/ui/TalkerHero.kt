@@ -1,6 +1,5 @@
 package th.takbairescue.radio.ui
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,8 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -41,15 +38,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import th.takbairescue.radio.R
 import th.takbairescue.radio.core.MemberRole
 import th.takbairescue.radio.core.channelCopy
 import th.takbairescue.radio.radio.ProfileStore
 import th.takbairescue.radio.radio.RadioUiState
-import java.net.URL
 
 @Composable
 fun TalkerHero(ui: RadioUiState, onChannels: () -> Unit) {
@@ -77,16 +71,18 @@ fun TalkerHero(ui: RadioUiState, onChannels: () -> Unit) {
         !profile?.callsign.isNullOrBlank() -> profile!!.callsign
         else -> liveId
     }
-    val photoUrl = if (talking && !zello && profile != null && profile.photoVersion > 0) {
-        ProfileStore.photoUrl(profile.identity, profile.photoVersion)
-    } else null
+    val bannerColor = when {
+        ui.transmitting -> Color(0xFF166534)
+        talking -> Color(0xFFBE2323)
+        else -> Color(0xFF1E3A8A)
+    }
     val channelName = channelCopy(ui.channel).detail
     val linked = ui.linkUp
     val count = ui.members.size
     val clock = if (talking && started != null) formatTxClock(now - started!!) else ""
 
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).background(Color(0xFF111111))
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).background(bannerColor)
             .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -99,9 +95,13 @@ fun TalkerHero(ui: RadioUiState, onChannels: () -> Unit) {
                     contentScale = ContentScale.Fit,
                 )
             } else {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
-                    RemoteOrInitials(photoUrl, if (zello) "Z" else initialsOf(callsign))
-                }
+                ProfileAvatar(
+                    identity = profile?.identity ?: liveId,
+                    photoVersion = if (zello) 0 else (profile?.photoVersion ?: 0),
+                    initials = if (zello) "Z" else initialsOf(callsign),
+                    modifier = Modifier.size(40.dp),
+                    background = Color(0x33000000),
+                )
             }
             Box(
                 Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 1.dp).size(11.dp)
@@ -122,7 +122,7 @@ fun TalkerHero(ui: RadioUiState, onChannels: () -> Unit) {
             )
             Text(
                 if (talking) channelName else if (!linked) "ยังไม่เชื่อมต่อ" else "เชื่อมต่อแล้ว $count คน",
-                color = Color.White.copy(alpha = 0.62f),
+                color = Color.White.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -142,34 +142,10 @@ fun TalkerHero(ui: RadioUiState, onChannels: () -> Unit) {
     }
 }
 
-@Composable
-private fun RemoteOrInitials(url: String?, initials: String) {
-    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url) {
-        bitmap = null
-        if (url.isNullOrEmpty()) return@LaunchedEffect
-        bitmap = withContext(Dispatchers.IO) {
-            runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
-        }
-    }
-    if (bitmap != null) {
-        Image(bitmap!!, null, Modifier.size(40.dp), contentScale = ContentScale.Crop)
-    } else {
-        Text(initials, color = Color(0xFFF4F1E8), fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-    }
-}
-
 private fun isZelloTalker(identity: String, role: MemberRole?): Boolean {
     if (role == MemberRole.ZELLO) return true
     val lower = identity.lowercase()
     return lower == "zello" || lower.startsWith("zello:")
-}
-
-private fun initialsOf(value: String): String {
-    val parts = value.trim().split(Regex("[\\s._-]+")).filter { it.isNotEmpty() }
-    val letters = (parts.getOrNull(0)?.firstOrNull()?.toString() ?: "") +
-        (parts.getOrNull(1)?.firstOrNull()?.toString() ?: "")
-    return (letters.ifEmpty { value.take(2) }.ifEmpty { "?" }).uppercase()
 }
 
 private fun formatTxClock(ms: Long): String {

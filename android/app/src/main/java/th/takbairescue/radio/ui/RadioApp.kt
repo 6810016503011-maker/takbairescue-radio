@@ -647,6 +647,7 @@ fun LoginScreen(ui: RadioUiState, activity: MainActivity) {
 
 @Composable
 fun MembersScreen(ui: RadioUiState) {
+    val profiles by ProfileStore.profiles.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             PageHeading("สมาชิกในช่อง", "คนที่อยู่ในช่องตอนนี้")
@@ -659,7 +660,7 @@ fun MembersScreen(ui: RadioUiState) {
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val profile = ProfileStore.get(m.identity)
+                        val profile = ProfileStore.get(m.identity) ?: profiles[m.identity]
                         val title = when {
                             m.role == MemberRole.ZELLO -> m.identity.removePrefix("zello:")
                             profile != null && profile.callsign.isNotBlank() ->
@@ -668,9 +669,15 @@ fun MembersScreen(ui: RadioUiState) {
                                 else profile.callsign
                             else -> m.identity
                         }
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(WebGold.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                            Text((if (m.role == MemberRole.ZELLO) "Z" else (profile?.callsign ?: m.identity).take(2)).uppercase(), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                        }
+                        ProfileAvatar(
+                            identity = profile?.identity ?: m.identity,
+                            photoVersion = if (m.role == MemberRole.ZELLO) 0 else (profile?.photoVersion ?: 0),
+                            initials = if (m.role == MemberRole.ZELLO) "Z" else initialsOf(profile?.callsign ?: m.identity),
+                            modifier = Modifier.size(40.dp),
+                            fontSize = 12.sp,
+                            tint = WebOnGold,
+                            background = WebGold.copy(alpha = 0.18f),
+                        )
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(title + if (m.isLocal) " (คุณ)" else "", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)

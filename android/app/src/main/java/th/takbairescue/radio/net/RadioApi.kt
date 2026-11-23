@@ -155,6 +155,26 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
         }
     }
 
+    suspend fun getProfilePhoto(token: String, identity: String, version: Int): ByteArray? = withContext(Dispatchers.IO) {
+        if (token.isEmpty() || identity.isEmpty() || version <= 0) return@withContext null
+        val url = "$base/api/radio-profile?photo=" + java.net.URLEncoder.encode(identity, "UTF-8") +
+            "&token=" + java.net.URLEncoder.encode(token, "UTF-8") + "&v=$version"
+        val req = Request.Builder().url(url)
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "image/jpeg,image/webp,image/*;q=0.8")
+            .build()
+        client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val bytes = res.body?.bytes() ?: return@use null
+            val mime = res.header("content-type").orEmpty().substringBefore(';').trim()
+            if (bytes.size < 12) return@use null
+            val jpeg = bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+            val webp = bytes.size >= 4 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+                bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte()
+            if (mime.startsWith("image/") || jpeg || webp) bytes else null
+        }
+    }
+
     private suspend fun get(url: String): JSONObject? = withContext(Dispatchers.IO) {
         client.newCall(Request.Builder().url(url).header("accept", "application/json").build()).execute()
             .use { res -> runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull() }
