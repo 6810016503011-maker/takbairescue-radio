@@ -186,4 +186,46 @@ describe("backup websocket relay", () => {
     }
   });
 
+  it("fans out profile_updated so every client sees a call sign and photo change", async () => {
+    const { url, close } = await listen();
+    try {
+      const a = await connect(url);
+      const b = await connect(url);
+      a.send(JSON.stringify({ type: "auth", ticket: ticket("อาสา") }));
+      b.send(JSON.stringify({ type: "auth", ticket: ticket("สมชาย") }));
+      assert.equal((await nextTyped(a, "ok")).type, "ok");
+      assert.equal((await nextTyped(b, "ok")).type, "ok");
+
+      const seen = nextTyped(b, "profile_updated");
+      a.send(
+        JSON.stringify({
+          type: "profile_updated",
+          t: "profile_updated",
+          identity: "someone-else",
+          callsign: "นามใหม่",
+          displayName: "นามใหม่",
+          unit: "field",
+          photoVersion: 3,
+          updatedAt: "2026-11-23T10:00:00.000Z",
+        }),
+      );
+      const body = (await seen) as {
+        type?: string;
+        t?: string;
+        identity?: string;
+        callsign?: string;
+        photoVersion?: number;
+      };
+      assert.equal(body.type, "profile_updated");
+      assert.equal(body.t, "profile_updated");
+      assert.equal(body.identity, "อาสา");
+      assert.equal(body.callsign, "นามใหม่");
+      assert.equal(body.photoVersion, 3);
+      a.close();
+      b.close();
+    } finally {
+      await close();
+    }
+  });
+
 });

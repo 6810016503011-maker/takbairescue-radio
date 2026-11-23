@@ -246,6 +246,25 @@ export class BackupRoom {
       );
       return;
     }
+    if (message.type === "profile_updated" || message.t === "profile_updated") {
+      const rec = message as Record<string, unknown>;
+      const clip = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+      const photoVersion = Number(rec.photoVersion);
+      this.broadcastJson(
+        {
+          type: "profile_updated",
+          t: "profile_updated",
+          identity: client.identity,
+          callsign: clip(rec.callsign, 80) || client.identity,
+          displayName: clip(rec.displayName, 80) || clip(rec.callsign, 80) || client.identity,
+          unit: clip(rec.unit, 80),
+          photoVersion: Number.isFinite(photoVersion) ? photoVersion : 0,
+          updatedAt: typeof rec.updatedAt === "string" ? rec.updatedAt : new Date().toISOString(),
+        },
+        null,
+      );
+      return;
+    }
     if (message.type !== "ptt") return;
     if (message.down) {
       this.requestFloor(client, hooks);
