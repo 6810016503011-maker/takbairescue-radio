@@ -761,17 +761,18 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = WebBorder)
                 ToneSettingsBlock(TonePlayer.Kind.END)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = WebBorder)
-                SwitchRow("พูดอัตโนมัติ (VOX)", ui.vox, "ส่งเสียงเองเมื่อไมค์ได้ยินเสียงพูด ใช้ได้ขณะเปิดแอปอยู่บนจอ") { RadioController.setVox(it) }
+                SwitchRow("พูดอัตโนมัติ (VOX)", ui.vox, "ส่งเสียงเองเมื่อไมค์ได้ยินเสียงพูด ใช้ได้ขณะเปิดแอปอยู่บนจอ (ระบบหลักและระบบสำรอง)") { RadioController.setVox(it) }
                 if (ui.vox) {
                     Text("ความไวไมค์", Modifier.padding(top = 4.dp), fontWeight = FontWeight.SemiBold)
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("high" to "สูง", "medium" to "กลาง", "low" to "ต่ำ", "extreme" to "ต่ำมาก").forEach { (k, label) ->
                             val sel = voxSens == k
                             Text(label, Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (sel) WebGold else WebMuted)
-                                .clickable { voxSens = k; prefs.voxSensitivity = k }.padding(vertical = 8.dp),
+                                .clickable { voxSens = k; RadioController.setVoxSensitivity(k) }.padding(vertical = 8.dp),
                                 textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, color = if (sel) WebOnGold else WebForeground)
                         }
                     }
+                    VoxMeterBar()
                 }
                 SwitchRow("ธีมกลางคืน", ThemeState.night) { ThemeState.night = it; prefs.nightMode = it }
                 Text("ตัดการส่งอัตโนมัติเมื่อพูดเกิน ${maxTalk.toInt()} วินาที", Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold)
@@ -967,5 +968,36 @@ private fun ReplayDock() {
             lineHeight = 22.sp,
             maxLines = 1,
         )
+    }
+}
+
+
+/** Live mic level vs the VOX threshold, so the owner can pick a sensitivity that opens on their voice. */
+@Composable
+fun VoxMeterBar() {
+    val m by RadioController.voxMeterUi.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        Text(
+            when {
+                !m.active -> "ระดับไมค์: รอเปิดวิทยุ (ใช้ได้ทั้งระบบหลักและระบบสำรอง)"
+                m.open -> "กำลังส่งเสียงอัตโนมัติ"
+                else -> "ระดับไมค์ · พูดให้แถบเกินขีดเพื่อส่งเสียง"
+            },
+            fontSize = 13.sp, color = if (m.open) WebRed else WebMutedFg,
+        )
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(WebMuted)) {
+            Box(Modifier.fillMaxWidth(m.level.toFloat().coerceIn(0f, 1f)).fillMaxHeight()
+                .background(if (m.open || (m.active && m.level >= m.gate)) WebRed else WebGold))
+            if (m.active) {
+                val g = m.gate.toFloat().coerceIn(0f, 1f)
+                Row(Modifier.fillMaxSize()) {
+                    if (g > 0f) Spacer(Modifier.weight(g))
+                    Box(Modifier.width(2.dp).fillMaxHeight().background(WebForeground))
+                    if (g < 1f) Spacer(Modifier.weight(1f - g))
+                }
+            }
+        }
+        Text("ไม่ติด: เลือกความไว \"สูง\" · ติดเองบ่อย: เลือก \"ต่ำ\"", fontSize = 12.sp, color = WebMutedFg, modifier = Modifier.padding(top = 4.dp))
     }
 }

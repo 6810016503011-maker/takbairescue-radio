@@ -64,6 +64,8 @@ class BackupChannel(
     private var retryJob: Job? = null
     @Volatile private var wantMic = false
     @Volatile private var transmitting = false
+    /** VOX taps what we send so it can close after the speaker stops (mono 16-bit, sample rate). */
+    @Volatile var txTap: ((ShortArray, Int, Int) -> Unit)? = null
     private var capture: Thread? = null
     private var playback: Playback? = null
     private var seq = 0L
@@ -204,6 +206,7 @@ class BackupChannel(
                         read += n
                     }
                     if (read < frame.size) continue
+                    runCatching { txTap?.invoke(frame, frame.size, 8000) }
                     seq += 1
                     socket?.send(MuLaw.encodeFrame(seq, System.currentTimeMillis() and 0xffffffffL, frame).toByteString())
                     txLevel = LevelMeter.smoothLevel(txLevel, LevelMeter.rmsToDisplay(MuLaw.frameRms(frame)))

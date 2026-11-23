@@ -106,8 +106,20 @@ class LiveKitEngine(
     private val rxSinks = ConcurrentHashMap<AudioTrack, AudioTrackSink>()
     @Volatile private var txRms = 0.0 to 0L
     private var txSinkTrack: LocalAudioTrack? = null
-    private val txSink = AudioTrackSink { data, _, _, channels, frames, _ ->
+    /** VOX taps what we send so it can close after the speaker stops (mono 16-bit, sample rate). */
+    @Volatile var txTap: ((ShortArray, Int, Int) -> Unit)? = null
+    private var tapBuf = ShortArray(0)
+    private val txSink = AudioTrackSink { data, _, sampleRate, channels, frames, _ ->
         txRms = LevelMeter.rmsPcm16(data, frames, channels) to System.currentTimeMillis()
+        val tap = txTap
+        if (tap != null && frames > 0) runCatching {
+            val b = data.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val ch = maxOf(1, channels)
+            val n = minOf(frames, b.limit() / 2 / ch)
+            if (tapBuf.size < n) tapBuf = ShortArray(n)
+            for (i in 0 until n) tapBuf[i] = b.getShort(i * ch * 2)
+            tap(tapBuf, n, sampleRate)
+        }
     }
 
     val isConnected: Boolean get() = room != null
