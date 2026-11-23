@@ -47,6 +47,7 @@ import {
 import { radioConnectionLabel } from "@/lib/radio-console-state";
 import { notifyTalk } from "@/lib/talk-push";
 import { DEFAULT_VOX, parseVoxSettings, type VoxSettings } from "@/lib/vox";
+import { startVoxDetector, type VoxDetector } from "@/lib/vox-detector";
 import {
   ActivityPanel,
   AdminPanel,
@@ -164,6 +165,7 @@ export function RadioConsole() {
     livekitStable,
     lastFailoverAt: lastFailoverAt.current,
   });
+  const onWsTransportForVox = transport.useBackup;
   if (transport.useBackup && !wasBackup.current) lastFailoverAt.current = Date.now();
   wasBackup.current = transport.useBackup;
   const backup = useBackupChannel({
@@ -201,8 +203,9 @@ export function RadioConsole() {
   }, [radio.sessionToken]);
 
   useEffect(() => {
-    applyVox(channel === "backup" ? { ...vox, enabled: false } : vox);
-  }, [applyVox, channel, connection, powered, vox]);
+    // LiveKit VOX only drives the LiveKit mic; on the WebSocket backup the detector below does it.
+    applyVox(channel === "backup" || onWsTransportForVox ? { ...vox, enabled: false } : vox);
+  }, [applyVox, channel, connection, powered, vox, onWsTransportForVox]);
 
   useEffect(() => {
     let cancelled = false;
@@ -417,7 +420,9 @@ export function RadioConsole() {
   // press -> start tone (max 1 s, only this device hears it, mic still closed) -> open TX;
   // release -> close TX at once. Listeners play the end tone when our EOT arrives.
   const routePttRef = useRef<(held: boolean) => void>(() => undefined);
+  const manualHeldRef = useRef(false);
   routePttRef.current = (held: boolean) => {
+    manualHeldRef.current = held;
     if (transport.useBackup) backup.setHeld(held);
     else radio.setPttHeld(held);
   };
@@ -499,6 +504,41 @@ export function RadioConsole() {
     },
   });
   const handlePttHeld = (held: boolean) => pttGateRef.current?.setHeld(held);
+
+  // VOX on the Render WebSocket backup (LiveKit down or its minutes quota used up).
+  const [pageVisible, setPageVisible] = useState(
+    () => typeof document === "undefined" || document.visibilityState === "visible",
+  );
+  useEffect(() => {
+    const onVisibility = () => setPageVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  const wsVoxRef = useRef({ canTransmit: false, settings: vox, setHeld: (_held: boolean) => undefined as void });
+  wsVoxRef.current = { canTransmit: panelPtt, settings: vox, setHeld: (held) => backup.setHeld(held) };
+  const wsVoxActive =
+    vox.enabled && onWsTransport && backupReady && Boolean(radio.powered || radio.sessionToken) && pageVisible;
+  useEffect(() => {
+    if (!wsVoxActive) return;
+    let detector: VoxDetector | null = null;
+    let cancelled = false;
+    startVoxDetector({
+      settings: () => wsVoxRef.current.settings,
+      noiseSuppression,
+      canTransmit: () => wsVoxRef.current.canTransmit,
+      suspended: () => manualHeldRef.current,
+      onChange: (live) => wsVoxRef.current.setHeld(live),
+    })
+      .then((d) => {
+        if (cancelled) d.stop();
+        else detector = d;
+      })
+      .catch((error) => console.error(error));
+    return () => {
+      cancelled = true;
+      detector?.stop();
+    };
+  }, [wsVoxActive, noiseSuppression]);
   const hardwarePtt = useHardwarePtt({
     onHeld: handlePttHeld,
     canPress: panelPtt && (onWsTransport || radio.canTransmit),

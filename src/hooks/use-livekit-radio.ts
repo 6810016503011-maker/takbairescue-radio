@@ -39,6 +39,7 @@ import {
 } from "@/lib/request-radio-token";
 import type { RadioRole } from "@/lib/radio-types";
 import { stepVox, VOX_THRESHOLDS, type VoxMoment, type VoxSettings } from "@/lib/vox";
+import { keepAudioContextRunning } from "@/lib/vox-detector";
 import { clearActiveIfIdentity, micLive, pickActiveSpeaker } from "@/lib/livekit-talk-state";
 
 type LiveKitRoom = import("livekit-client").Room;
@@ -1027,6 +1028,7 @@ type VoxHardware = {
   stream: MediaStream;
   context: AudioContext;
   timer: number;
+  unlock: () => void;
 };
 
 function syncVox(input: {
@@ -1095,7 +1097,10 @@ async function startVox(input: Parameters<typeof syncVox>[0]): Promise<void> {
       return;
     }
     const snapshot = readTransmitters(input.roomRef.current);
-    const level = snapshot.remote.length > 0 ? 0 : analyserLevel(analyser);
+    // A suspended AudioContext (reload without a tap) freezes the analyser at silence.
+    if (context.state === "suspended") void context.resume().catch(() => undefined);
+    const level =
+      snapshot.remote.length > 0 || context.state !== "running" ? 0 : analyserLevel(analyser);
     const local = input.identityRef.current;
     const canTransmit = localMayTransmit({
       pttHeld: true,
@@ -1121,8 +1126,9 @@ async function startVox(input: Parameters<typeof syncVox>[0]): Promise<void> {
       input.enqueue();
     }
   }, 50);
-  input.voxHardwareRef.current = { stream, context, timer };
-  void context.resume();
+  const unlock = keepAudioContextRunning(context);
+  input.voxHardwareRef.current = { stream, context, timer, unlock };
+  void context.resume().catch(() => undefined);
 }
 
 function stopVox(ref: { current: VoxHardware | null }): void {
@@ -1130,6 +1136,7 @@ function stopVox(ref: { current: VoxHardware | null }): void {
   if (!hardware) return;
   ref.current = null;
   window.clearInterval(hardware.timer);
+  hardware.unlock();
   for (const track of hardware.stream.getTracks()) track.stop();
   void hardware.context.close();
 }
