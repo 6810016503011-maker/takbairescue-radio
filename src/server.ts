@@ -7,6 +7,7 @@ import { applyWorkerEnvBindings } from "./lib/radio-kv";
 import { getRadioRepository, setRequestPlatformContext } from "./lib/radio-repository";
 import { probeLiveKitFromServer } from "./lib/radio-link-status.server";
 import { applySecurityHeaders } from "./lib/security-headers";
+import { isAppDownloadPath, serveAppDownload } from "./lib/app-download";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -54,6 +55,13 @@ function isH3SwallowedErrorBody(body: string): boolean {
 // twice and renders garbled.
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    // Android APK download (/app/TAKBAIRESCUEPOC*.apk) from KV chunks; never touches the radio app.
+    if (isAppDownloadPath(new URL(request.url).pathname)) {
+      const waitUntil = (
+        ctx as { waitUntil?: (p: Promise<unknown>) => void } | null
+      )?.waitUntil?.bind(ctx);
+      return serveAppDownload(request, env, waitUntil);
+    }
     applyWorkerEnvBindings(env);
     setRequestPlatformContext(env ?? ctx);
     try {
