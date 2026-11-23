@@ -282,6 +282,7 @@ object RadioController : LiveKitEngine.Listener {
                 powered = true, wantOn = true,
             )
         }
+        ProfileStore.configure(api().base, result.token)
         loadSetup()
         startSessionRefresh()
         startTick()
@@ -632,7 +633,17 @@ object RadioController : LiveKitEngine.Listener {
             .put("positions", stored?.optJSONObject("positions") ?: JSONObject())
             .put("history", stored?.optJSONArray("history") ?: JSONArray())
             .put("announcements", stored?.optJSONArray("announcements") ?: JSONArray())
-        return JSONObject().put("state", state).put("live", live).toString()
+        val photos = JSONObject()
+        val labels = JSONObject()
+        for (profile in ProfileStore.profiles.value.values) {
+            val label = profile.callsign.ifBlank { profile.displayName }.ifBlank { profile.identity }
+            labels.put(profile.identity, label)
+            if (profile.callsign.isNotBlank()) labels.put(profile.callsign, label)
+            val url = ProfileStore.photoUrl(profile.identity, profile.photoVersion) ?: continue
+            photos.put(profile.identity, url)
+            if (profile.callsign.isNotBlank()) photos.put(profile.callsign, url)
+        }
+        return JSONObject().put("state", state).put("live", live).put("photos", photos).put("labels", labels).toString()
     }
 
     fun sendAnnouncement(text: String, priority: Boolean, lat: Double?, lng: Double?) {

@@ -7,6 +7,8 @@ import android.provider.MediaStore
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -69,7 +73,20 @@ fun ProfileScreen(ui: RadioUiState) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         PageHeading("โปรไฟล์ของฉัน", "ชื่อเรียก รูป และข้อมูลฉุกเฉินสำหรับวิทยุนี้")
         WebPanel {
-            TextButton({ picker.launch("image/*") }) { Text("เลือกรูปโปรไฟล์") }
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ProfileAvatar(
+                    identity = mine?.identity ?: ui.callsign,
+                    photoVersion = mine?.photoVersion ?: 0,
+                    initials = initialsOf(callsign.ifBlank { ui.callsign.orEmpty().ifBlank { "?" } }),
+                    modifier = Modifier.size(72.dp),
+                    previewDataUrl = photo,
+                    fontSize = 22.sp,
+                    tint = Color(0xFF452E00),
+                    background = Color(0x33C1A141),
+                )
+                Spacer(Modifier.width(12.dp))
+                TextButton({ picker.launch("image/*") }) { Text("เลือกรูปโปรไฟล์") }
+            }
             Field("ชื่อเรียก (call sign)", callsign) { callsign = it }
             Field("ชื่อเล่น / ชื่อที่แสดง", displayName) { displayName = it }
             Field("เบอร์โทร (เห็นเฉพาะผู้ดูแล)", phone) { phone = it }
@@ -107,7 +124,18 @@ fun ProfileScreen(ui: RadioUiState) {
             WebPanel {
                 Text("โปรไฟล์สมาชิก", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 all.values.forEach { row ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ProfileAvatar(
+                            identity = row.identity,
+                            photoVersion = row.photoVersion,
+                            initials = initialsOf(row.callsign.ifBlank { row.identity }),
+                            modifier = Modifier.size(40.dp),
+                            fontSize = 12.sp,
+                            tint = Color(0xFF452E00),
+                            background = Color(0x33C1A141),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
                         Text(row.displayName.ifBlank { row.callsign }, fontWeight = FontWeight.SemiBold)
                         Text(
                             buildString {
@@ -118,6 +146,7 @@ fun ProfileScreen(ui: RadioUiState) {
                             fontSize = 13.sp,
                             color = WebMutedFg,
                         )
+                        }
                     }
                 }
             }
