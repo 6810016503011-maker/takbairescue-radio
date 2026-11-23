@@ -27,9 +27,12 @@ export class BackupChannel {
   private playback: BackupPlayback | null = null;
   private seq = 0;
 
+  private urlIndex = 0;
+
   constructor(
     private readonly options: {
       url: string;
+      fallbackUrl?: string | null;
       room: string;
       getTicket: () => Promise<string>;
       onStatus: (status: BackupStatus) => void;
@@ -87,12 +90,19 @@ export class BackupChannel {
     if (this.socket?.readyState === WebSocket.OPEN) this.options.onStatus("connected");
   }
 
+  private relayUrls(): string[] {
+    const urls = [this.options.url, this.options.fallbackUrl ?? ""]
+      .map((value) => value.trim().replace(/\/$/, ""))
+      .filter((value, index, all) => value.length > 0 && all.indexOf(value) === index);
+    return urls.length ? urls : [this.options.url];
+  }
+
   private open(): void {
     if (this.closed) return;
     this.options.onStatus("connecting");
-    const socket = new WebSocket(
-      `${this.options.url.replace(/\/$/, "")}/room/${this.options.room}`,
-    );
+    const urls = this.relayUrls();
+    const base = urls[this.urlIndex % urls.length] ?? urls[0];
+    const socket = new WebSocket(`${base}/room/${this.options.room}`);
     socket.binaryType = "arraybuffer";
     this.socket = socket;
     socket.onopen = () => {
@@ -103,13 +113,18 @@ export class BackupChannel {
       if (typeof event.data === "string") this.onControl(event.data);
       else if (event.data instanceof ArrayBuffer) this.onAudio(event.data);
     };
+    socket.onerror = () => {
+      /* onclose handles retry */
+    };
     socket.onclose = () => {
       if (socket !== this.socket || this.closed) return;
       this.stopMic();
       this.stopHeartbeat();
       this.options.onRoster?.([]);
       this.options.onStatus("disconnected");
-      const delay = Math.min(8000, 500 * 2 ** this.attempt);
+      const urlsAfter = this.relayUrls();
+      if (urlsAfter.length > 1) this.urlIndex = (this.urlIndex + 1) % urlsAfter.length;
+      const delay = Math.min(30_000, 500 * 2 ** Math.min(this.attempt, 8));
       this.attempt += 1;
       this.retry = setTimeout(() => this.open(), delay);
     };

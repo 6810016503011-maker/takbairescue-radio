@@ -48,7 +48,22 @@ function normalize(status: Partial<LiveKitLinkStatus> | null | undefined): LiveK
   };
 }
 
+/** LiveKit stays dormant unless an admin explicitly sets LIVEKIT_ENABLED=1. */
+export function liveKitEnabled(): boolean {
+  const value = (process.env["LIVEKIT_ENABLED"] ?? "").trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes";
+}
+
 export function publicLinkView(status: LiveKitLinkStatus, now = Date.now()) {
+  if (!liveKitEnabled()) {
+    return {
+      minutesQuota: false,
+      preferBackup: true,
+      quotaUntil: null,
+      transport: "websocket" as const,
+      liveKitEnabled: false,
+    };
+  }
   const reset = nextQuotaResetMs(now);
   const until = status.minutesQuotaUntil && status.minutesQuotaUntil > now ? status.minutesQuotaUntil : null;
   const preferBackup = status.preferBackup || until != null;
@@ -56,6 +71,8 @@ export function publicLinkView(status: LiveKitLinkStatus, now = Date.now()) {
     minutesQuota: preferBackup,
     preferBackup,
     quotaUntil: until ?? (preferBackup ? reset : null),
+    transport: preferBackup ? ("websocket" as const) : ("livekit" as const),
+    liveKitEnabled: true,
   };
 }
 
@@ -89,6 +106,16 @@ export async function reportMinutesQuota(now = Date.now()): Promise<LiveKitLinkS
 }
 
 export async function reportLiveKitOk(reason: "ok" | null = "ok"): Promise<LiveKitLinkStatus> {
+  // Do not auto-return to LiveKit while WebSocket is the permanent primary.
+  if (!liveKitEnabled()) {
+    const current = await readLinkStatus();
+    return persist({
+      ...current,
+      preferBackup: true,
+      lastProbeAt: Date.now(),
+      lastProbeReason: reason,
+    });
+  }
   return persist({ preferBackup: false, minutesQuotaUntil: null, lastProbeAt: Date.now(), lastProbeReason: reason });
 }
 
@@ -122,6 +149,10 @@ export async function probeLiveKitFromServer(
   config: Pick<EffectiveRadioConfig, "livekitUrl" | "apiKey" | "apiSecret" | "room">,
   now = Date.now(),
 ): Promise<LiveKitProbeResult> {
+  if (!liveKitEnabled()) {
+    const current = await readLinkStatus();
+    return { status: current, view: publicLinkView(current, now), probed: false, reason: "already_ok" };
+  }
   const current = await readLinkStatus();
   const view = () => publicLinkView(memory, Date.now());
   if (!current.preferBackup && (current.minutesQuotaUntil == null || current.minutesQuotaUntil <= now)) {

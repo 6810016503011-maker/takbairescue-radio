@@ -163,16 +163,16 @@ function publicBridgeStatusUrl(value: string): string | null {
 
 
 export async function handleRadioSetup(request: Request): Promise<Response> {
-  if (request.method === "GET") return setupStatus();
+  if (request.method === "GET") return setupStatus(request);
   if (request.method !== "POST") return methodNotAllowed("GET, POST");
   return saveSetup(request);
 }
 
-async function setupStatus(): Promise<Response> {
+async function setupStatus(request: Request): Promise<Response> {
   const state = await getRadioRepository().read();
   const config = resolveEffectiveConfig(state);
   const link = publicLinkView(await readLinkStatus());
-  return jsonResponse({ ...publicSetupView(config), ...link }, 200);
+  return jsonResponse({ ...publicSetupView(config, request.url), ...link }, 200);
 }
 
 async function saveSetup(request: Request): Promise<Response> {
