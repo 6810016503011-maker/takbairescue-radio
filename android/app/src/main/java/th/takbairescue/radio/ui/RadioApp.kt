@@ -322,7 +322,6 @@ private val OnGold: Color get() = WebOnPrimary
 fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit) {
     val linked = ui.linkUp || ui.connection == ConnectionState.CONNECTED
     val ready = ui.pttEnabled
-    val copy = channelCopy(ui.channel)
     val ctx = LocalContext.current
     val checks = readiness(ctx)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)) {
@@ -338,46 +337,9 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(WebPrimary)) {
             CompositionLocalProvider(LocalContentColor provides OnGold) {
-                Column(Modifier.padding(start = 22.dp, end = 14.dp, top = 22.dp)) {
-                    // 1. room title + chevron (opens ช่องสื่อสาร)
-                    Row(verticalAlignment = Alignment.Top) {
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.CellTower, null, Modifier.size(16.dp), tint = OnGold.copy(alpha = 0.7f))
-                                Spacer(Modifier.width(8.dp))
-                                Text(copy.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = OnGold.copy(alpha = 0.7f))
-                            }
-                            Text(copy.detail, Modifier.padding(top = 8.dp), fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 30.sp)
-                        }
-                        IconButton(onChannels) { Icon(Icons.Default.ChevronRight, "ดูช่องสื่อสาร") }
-                    }
-                }
+                TalkerHero(ui, onChannels)
                 Column(Modifier.padding(horizontal = 22.dp)) {
-                    // 2. status row
-                    Spacer(Modifier.height(18.dp))
-                    HorizontalDivider(color = OnGold.copy(alpha = 0.15f))
-                    Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (ui.busyMessage != null) {
-                            Text(ui.busyMessage, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        } else {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(if (linked) WebGood else WebWarning))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                when {
-                                    ui.remoteOff -> "ผู้ดูแลสั่งปิดวิทยุ"
-                                    linked -> "เชื่อมต่อเสียงแล้ว" + if (ui.admin) (ui.transportLabel?.let { " · $it" } ?: "") else ""
-                                    ui.connection == ConnectionState.RECONNECTING && ui.reconnectAttempt > 0 -> "กำลังต่อใหม่ (ครั้งที่ ${ui.reconnectAttempt})"
-                                    ui.connection == ConnectionState.OFFLINE -> "ยังไม่มีการเชื่อมต่อเสียง"
-                                    else -> connectionLabel(ui.connection)
-                                },
-                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = OnGold.copy(alpha = 0.15f))
-                    TalkerHero(ui)
-                    // 3. VOX toggle, PTT, meters, hint
-                    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(
                             Modifier.height(40.dp).clip(RoundedCornerShape(50))
                                 .background(if (ui.vox) OnGold.copy(alpha = 0.12f) else Color.Transparent)
@@ -906,43 +868,21 @@ fun AdminScreen(ui: RadioUiState, back: () -> Unit) {
 private fun ReplayDock() {
     val clips by ReplayRecorder.clips.collectAsState()
     val playing by ReplayRecorder.playing.collectAsState()
-    val tz = java.util.TimeZone.getTimeZone("Asia/Bangkok")
-    val fmt = remember {
-        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("th", "TH")).apply { timeZone = tz }
-    }
-    Column(
-        Modifier.fillMaxWidth().padding(top = 16.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x59070B14))
-            .border(1.dp, Color(0x38F0C14B), RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+    val active = playing != null
+    androidx.compose.material3.TextButton(
+        { if (active) ReplayRecorder.stopPlayback() else ReplayRecorder.playLatest() },
+        enabled = clips.isNotEmpty() || active,
+        modifier = Modifier.padding(top = 10.dp).height(36.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = if (active) Color(0xFF1A1406) else OnGold),
+        shape = RoundedCornerShape(50),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("ฟังซ้ำ", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = OnGold)
-            Button(
-                { if (playing != null) ReplayRecorder.stopPlayback() else ReplayRecorder.playLatest() },
-                enabled = clips.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF0C14B), contentColor = Color(0xFF1A1406)),
-            ) { Text(if (playing != null) "หยุด" else "ฟังซ้ำ", fontWeight = FontWeight.ExtraBold) }
-        }
-        if (clips.isEmpty()) {
-            Text("ยังไม่มีรายการที่รับได้ในเครื่องนี้", Modifier.padding(top = 8.dp), fontSize = 13.sp, color = OnGold.copy(alpha = 0.8f))
-        } else {
-            Spacer(Modifier.height(8.dp))
-            clips.forEach { clip ->
-                val active = playing == clip.id
-                OutlinedButton(
-                    { if (active) ReplayRecorder.stopPlayback() else ReplayRecorder.play(clip.id) },
-                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = OnGold),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, if (active) Color(0xFFF0C14B) else OnGold.copy(alpha = 0.2f)),
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${fmt.format(java.util.Date(clip.startedAt))} — ${clip.speaker}", fontSize = 13.sp)
-                        Text("${ReplayRecorder.formatDuration(clip.durationMs)} · ${if (active) "กำลังเล่น" else "เล่น"}", fontSize = 13.sp)
-                    }
-                }
-            }
+        Box(
+            Modifier.clip(RoundedCornerShape(50))
+                .background(if (active) Color(0xFFF0C14B) else OnGold.copy(alpha = 0.12f))
+                .border(1.dp, if (active) Color.Transparent else OnGold.copy(alpha = 0.28f), RoundedCornerShape(50))
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            Text(if (active) "หยุด" else "ฟังซ้ำ", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
         }
     }
 }

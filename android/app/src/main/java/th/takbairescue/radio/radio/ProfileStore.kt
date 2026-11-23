@@ -27,12 +27,39 @@ object ProfileStore {
         return _profiles.value[identity] ?: _mine.value?.takeIf { it.identity == identity }
     }
 
+    private var lastBase = ""
+    private var lastToken = ""
+
     fun photoUrl(base: String, identity: String, version: Int, token: String): String {
         return "$base/api/radio-profile?photo=${enc(identity)}&token=${enc(token)}&v=$version"
     }
 
+    fun photoUrl(identity: String, version: Int): String? {
+        if (lastBase.isEmpty() || lastToken.isEmpty() || version <= 0) return null
+        return photoUrl(lastBase, identity, version, lastToken)
+    }
+
+    fun applyUpdate(o: JSONObject) {
+        val identity = o.optString("identity")
+        if (identity.isEmpty()) return
+        val previous = get(identity)
+        val profile = PublicProfile(
+            identity = identity,
+            callsign = o.optString("callsign").ifBlank { previous?.callsign ?: identity },
+            displayName = o.optString("displayName").ifBlank { previous?.displayName ?: "" },
+            phone = previous?.phone ?: "",
+            unit = o.optString("unit").ifBlank { previous?.unit ?: "" },
+            emergencyNote = previous?.emergencyNote ?: "",
+            photoVersion = if (o.has("photoVersion")) o.optInt("photoVersion") else previous?.photoVersion ?: 0,
+        )
+        _profiles.value = _profiles.value + (identity to profile)
+        if (_mine.value?.identity == identity) _mine.value = profile
+    }
+
     suspend fun refresh(api: RadioApi, token: String) {
         if (token.isEmpty()) return
+        lastBase = api.base
+        lastToken = token
         val body = api.getProfiles(token) ?: return
         val mine = body.optJSONObject("profile")?.let { parse(it) }
         val map = LinkedHashMap<String, PublicProfile>()

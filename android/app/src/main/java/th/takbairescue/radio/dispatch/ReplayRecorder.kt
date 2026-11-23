@@ -34,17 +34,30 @@ object ReplayRecorder {
     private var openRate = 16_000
     private val openPcm = ArrayList<Short>()
     private var track: AudioTrack? = null
+    private var pendingSpeaker: String? = null
 
     @Synchronized fun start(speaker: String, sampleRate: Int = 16_000) {
-        end()
-        openSpeaker = speaker.ifBlank { "ไม่ทราบชื่อ" }
+        val name = speaker.ifBlank { "ไม่ทราบชื่อ" }
+        val rate = if (sampleRate > 0) sampleRate else 16_000
+        pendingSpeaker = name
+        if (openSpeaker != null) {
+            if (openSpeaker == name || openSpeaker == "ไม่ทราบชื่อ" || name == "ไม่ทราบชื่อ") {
+                if (name != "ไม่ทราบชื่อ") openSpeaker = name
+                if (rate > 0) openRate = rate
+                return
+            }
+            end()
+        }
+        openSpeaker = name
         openStarted = System.currentTimeMillis()
-        openRate = if (sampleRate > 0) sampleRate else 16_000
+        openRate = rate
         openPcm.clear()
     }
 
     @Synchronized fun pushPcm16(samples: ShortArray, sampleRate: Int = openRate) {
-        if (openSpeaker == null || samples.isEmpty()) return
+        if (samples.isEmpty()) return
+        if (openSpeaker == null) start(pendingSpeaker ?: "ไม่ทราบชื่อ", if (sampleRate > 0) sampleRate else 8000)
+        if (openSpeaker == null) return
         if (sampleRate > 0) openRate = sampleRate
         for (s in samples) openPcm.add(s)
     }
@@ -104,6 +117,8 @@ object ReplayRecorder {
         val clip = _clips.value.firstOrNull { it.id == id } ?: return
         stopPlayback()
         val min = AudioTrack.getMinBufferSize(clip.sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val bytes = clip.pcm.size * 2
+        val staticOk = bytes <= 256 * 1024 && min > 0
         val track = AudioTrack(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -114,17 +129,31 @@ object ReplayRecorder {
                 .setSampleRate(clip.sampleRate)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .build(),
-            maxOf(min, clip.pcm.size * 2),
-            AudioTrack.MODE_STREAM,
+            if (staticOk) maxOf(min, bytes) else maxOf(min, 3200),
+            if (staticOk) AudioTrack.MODE_STATIC else AudioTrack.MODE_STREAM,
             AudioManager.AUDIO_SESSION_ID_GENERATE,
         )
         this.track = track
         _playing.value = id
-        track.play()
         Thread({
             try {
-                track.write(clip.pcm, 0, clip.pcm.size)
-                track.stop()
+                if (staticOk) {
+                    track.write(clip.pcm, 0, clip.pcm.size)
+                    track.play()
+                    val ms = (clip.durationMs + 80).coerceAtLeast(50)
+                    Thread.sleep(ms.toLong())
+                    track.stop()
+                } else {
+                    track.play()
+                    var off = 0
+                    while (off < clip.pcm.size && _playing.value == id) {
+                        val n = minOf(1024, clip.pcm.size - off)
+                        val w = track.write(clip.pcm, off, n)
+                        if (w <= 0) break
+                        off += w
+                    }
+                    track.stop()
+                }
             } catch (_: Exception) {
             } finally {
                 runCatching { track.release() }

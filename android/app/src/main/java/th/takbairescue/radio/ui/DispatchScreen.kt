@@ -8,6 +8,7 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -24,8 +25,17 @@ fun DispatchScreen() {
     var talkStart by remember { mutableStateOf(0L) }
 
     val talker = if (ui.transmitting) ui.callsign else ui.activeSpeaker
+    val orientation = LocalConfiguration.current.orientation
     LaunchedEffect(talker) {
         talkStart = if (talker != null) System.currentTimeMillis() else 0L
+    }
+    LaunchedEffect(orientation, ready, webRef) {
+        val web = webRef ?: return@LaunchedEffect
+        if (!ready) return@LaunchedEffect
+        repeat(3) {
+            web.post { web.evaluateJavascript("if (window.mapInvalidate) mapInvalidate();", null) }
+            delay(200)
+        }
     }
 
     LaunchedEffect(webRef, ready, ui.callsign, ui.admin) {

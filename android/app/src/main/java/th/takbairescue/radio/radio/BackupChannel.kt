@@ -157,6 +157,7 @@ class BackupChannel(
             }
             "loc" -> Unit
             "announce" -> RadioController.offerAnnouncement(m)
+            "profile_updated" -> RadioController.offerProfileUpdate(m)
             "roster" -> _state.update { it.copy(members = parseRoster(m)) }
         }
         if (m.optString("t") == "announce" && m.optString("type") != "announce") RadioController.offerAnnouncement(m)
