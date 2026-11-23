@@ -70,7 +70,7 @@ class RadioService : Service() {
             RadioController.ui.map { notificationKey(it) }.distinctUntilChanged().collect { updateNotification() }
         }
         // Sticky restart after the process was killed: resume listening on our own.
-        if (background && RadioController.prefs.wantOn && !RadioController.ui.value.powered) {
+        if (background && RadioController.prefs.wantOn && !RadioController.ui.value.linkUp && !RadioController.ui.value.powered) {
             RadioController.powerOn(fromUser = false)
         }
         return START_STICKY
@@ -98,7 +98,14 @@ class RadioService : Service() {
             } catch (e2: Exception) {
                 Log.w(TAG, "FGS refused", e2)
                 showTapToOpen(this)
-                stopSelf()
+                if (!RadioController.prefs.wantOn) {
+                    stopSelf()
+                } else {
+                    RadioController.scope.launch {
+                        kotlinx.coroutines.delay(2_000)
+                        if (RadioController.prefs.wantOn && running) goForeground(false)
+                    }
+                }
             }
         }
     }
@@ -151,7 +158,7 @@ class RadioService : Service() {
             s.remoteOff -> "ผู้ดูแลสั่งปิดวิทยุ · รอคำสั่งเปิด"
             s.transmitting -> "กำลังส่งเสียง…"
             s.activeSpeaker != null -> "กำลังรับเสียงจาก ${s.activeSpeaker}"
-            s.connection == ConnectionState.CONNECTED -> "สแตนด์บาย · พร้อมรับฟัง" + if (!micType && RadioController.micGranted()) " (แตะเพื่อเปิดไมค์)" else ""
+            s.linkUp || s.connection == ConnectionState.CONNECTED -> "สแตนด์บาย · พร้อมรับฟัง" + if (!micType && RadioController.micGranted()) " (แตะเพื่อเปิดไมค์)" else ""
             s.connection == ConnectionState.CONNECTING -> "กำลังเชื่อมต่อ…"
             s.reconnectAttempt > 0 -> "กำลังต่อใหม่ (ครั้งที่ ${s.reconnectAttempt})"
             else -> "กำลังเชื่อมต่อ…"

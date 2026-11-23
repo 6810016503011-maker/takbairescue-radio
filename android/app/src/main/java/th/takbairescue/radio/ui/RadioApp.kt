@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +58,7 @@ import th.takbairescue.radio.BuildConfig
 import th.takbairescue.radio.MainActivity
 import th.takbairescue.radio.R
 import th.takbairescue.radio.core.ConnectionState
+import th.takbairescue.radio.core.userFacingStatusMessage
 import th.takbairescue.radio.core.LevelMeter
 import th.takbairescue.radio.core.MemberRole
 import th.takbairescue.radio.core.MemberStatus
@@ -313,7 +315,19 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
         linked -> "ไม่มีผู้พูด"
         else -> "ยังไม่มีข้อมูลผู้พูด"
     }
+    val ctx = LocalContext.current
+    val checks = readiness(ctx)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)) {
+        if (ui.wantOn && (!checks.battery || checks.backgroundRestricted)) {
+            Text(
+                "วิทยุอาจถูกปิดตอนพักหน้าจอ แตะเพื่อตั้งค่าให้ทำงานต่อเนื่อง (ยกเว้นแบตเตอรี่ / ไม่จำกัดพื้นหลัง)",
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF4D6))
+                    .clickable { if (!checks.battery) requestIgnoreBattery(ctx) else openAppDetails(ctx) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF5C4A12), textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(WebPrimary)) {
             CompositionLocalProvider(LocalContentColor provides OnGold) {
                 Column(Modifier.padding(start = 22.dp, end = 14.dp, top = 22.dp)) {
@@ -343,7 +357,7 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
                             Text(
                                 when {
                                     ui.remoteOff -> "ผู้ดูแลสั่งปิดวิทยุ"
-                                    linked -> "เชื่อมต่อเสียงแล้ว" + (ui.transportLabel?.let { " · $it" } ?: "")
+                                    linked -> "เชื่อมต่อเสียงแล้ว" + if (ui.admin) (ui.transportLabel?.let { " · $it" } ?: "") else ""
                                     ui.connection == ConnectionState.RECONNECTING && ui.reconnectAttempt > 0 -> "กำลังต่อใหม่ (ครั้งที่ ${ui.reconnectAttempt})"
                                     ui.connection == ConnectionState.OFFLINE -> "ยังไม่มีการเชื่อมต่อเสียง"
                                     else -> connectionLabel(ui.connection)
@@ -387,7 +401,7 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
                             )
                         }
                         // Same as the web: a one-line status message under the hint, only while there is one.
-                        (ui.statusMessage ?: ui.notice)?.let {
+                        (userFacingStatusMessage(ui.admin, linked, ui.statusMessage) ?: ui.notice)?.let {
                             Text(it, Modifier.padding(top = 8.dp).clickable { RadioController.clearNotice() }, fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold, color = Color(0xFF8A1F18), textAlign = TextAlign.Center)
                         }

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import livekit.org.webrtc.AudioTrackSink
 import th.takbairescue.radio.core.ConnectionState
 import th.takbairescue.radio.core.EndOfTransmission
@@ -173,7 +174,15 @@ class LiveKitEngine(
         micJob = scope.launch { for (u in micKick) applyMic() }
         meterJob = scope.launch { meterLoop() }
         return try {
-            r.connect(result.url, result.token)
+            val ok = withTimeoutOrNull(5_000) {
+                r.connect(result.url, result.token)
+                true
+            } == true
+            if (!ok) {
+                lastConnectError = "livekit_connect_timeout"
+                if (room === r) teardown(r, notify = false)
+                return false
+            }
             publish(liveKitState = r.state.name.lowercase())
             refresh(r)
             true

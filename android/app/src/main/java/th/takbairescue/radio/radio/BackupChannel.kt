@@ -25,6 +25,9 @@ import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import th.takbairescue.radio.core.LevelMeter
 import th.takbairescue.radio.core.MuLaw
+import th.takbairescue.radio.core.MemberRole
+import th.takbairescue.radio.core.MemberStatus
+import th.takbairescue.radio.core.RadioMember
 import th.takbairescue.radio.core.ReconnectPolicy
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -36,6 +39,7 @@ data class BackupState(
     val busy: String? = null,
     val rx: Double = 0.0,
     val tx: Double = 0.0,
+    val members: List<RadioMember> = emptyList(),
 )
 
 /**
@@ -140,6 +144,7 @@ class BackupChannel(
                     onEnded(who)
                 }
             }
+            "roster" -> _state.update { it.copy(members = parseRoster(m)) }
         }
     }
 
@@ -199,6 +204,29 @@ class BackupChannel(
     }
 
     private fun send(o: JSONObject) { socket?.send(o.toString()) }
+
+    private fun parseRoster(m: JSONObject): List<RadioMember> {
+        val arr = m.optJSONArray("members") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val identity = o.optString("identity")
+                if (identity.isEmpty()) continue
+                val status = when (o.optString("status")) {
+                    "talking" -> MemberStatus.TALKING
+                    "reconnecting" -> MemberStatus.RECONNECTING
+                    else -> MemberStatus.ONLINE
+                }
+                val role = when (o.optString("role")) {
+                    "admin" -> MemberRole.ADMIN
+                    "zello" -> MemberRole.ZELLO
+                    else -> MemberRole.USER
+                }
+                add(RadioMember(identity, status, role, isLocal = false))
+            }
+        }
+    }
+
 
     /** Small jitter buffer (~80 ms prefill) on an 8 kHz AudioTrack. */
     private class Playback {

@@ -16,7 +16,7 @@ class Prefs(context: Context) {
 
     var session: String
         get() = p.getString("session", "") ?: ""
-        set(v) = p.edit().putString("session", v).apply()
+        set(v) { p.edit().putString("session", v).commit() }
 
     var lastCallsign: String
         get() = p.getString("callsign", "") ?: ""
@@ -25,7 +25,15 @@ class Prefs(context: Context) {
     /** True while the user wants the radio on (survives process death / reboot). */
     var wantOn: Boolean
         get() = p.getBoolean("wantOn", false)
-        set(v) = p.edit().putBoolean("wantOn", v).apply()
+        set(v) { p.edit().putBoolean("wantOn", v).commit() }
+
+    var minutesQuotaUntil: Long
+        get() = p.getLong("minutesQuotaUntil", 0L)
+        set(v) { p.edit().putLong("minutesQuotaUntil", v).commit() }
+
+    var lastBackupUrl: String
+        get() = p.getString("lastBackupUrl", "") ?: ""
+        set(v) = p.edit().putString("lastBackupUrl", v).apply()
 
     var noiseSuppression: Boolean
         get() = p.getBoolean("noise", true)

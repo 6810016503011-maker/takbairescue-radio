@@ -81,3 +81,19 @@ fun connectErrorMessage(error: String?): String =
 
 fun disconnectErrorMessage(error: String?): String =
     if (isMinutesQuotaError(error)) MINUTES_QUOTA_MESSAGE else LINK_LOST_MESSAGE
+
+
+const val RADIO_UNUSABLE_MESSAGE = "ยังเชื่อมต่อวิทยุไม่ได้ กำลังลองใหม่..."
+
+fun isQuotaStatusMessage(message: String?): Boolean = message?.contains("โควตา") == true
+
+fun isFatalAuthError(error: String?): Boolean =
+    error == "banned" || error == "unauthorized" || error == "invalid_request"
+
+/** Normal users should not see quota / transport diagnostics while any path works. */
+fun userFacingStatusMessage(isAdmin: Boolean, linkUp: Boolean, statusMessage: String?): String? {
+    if (linkUp) return if (isAdmin) statusMessage else null
+    if (isAdmin) return statusMessage ?: RADIO_UNUSABLE_MESSAGE
+    if (statusMessage != null && !isQuotaStatusMessage(statusMessage)) return statusMessage
+    return RADIO_UNUSABLE_MESSAGE
+}
