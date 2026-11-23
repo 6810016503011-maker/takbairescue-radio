@@ -11,7 +11,7 @@ import { clientIp, consumeRateLimit } from "@/lib/rate-limit";
 import { normalizeCallsign } from "@/lib/radio-access";
 import { verifyParticipantToken } from "@/lib/radio-admin.server";
 import { resolveEffectiveConfig } from "@/lib/radio-auth.server";
-import { getRadioRepository, listKvKeys, readKvJson, writeKvJson } from "@/lib/radio-repository";
+import { getRadioRepository, readKvJson, writeKvJson } from "@/lib/radio-repository";
 
 const POST_LIMIT = 30;
 const WINDOW_MS = 60 * 1000;
@@ -176,19 +176,17 @@ async function saveProfile(profile: MemberProfile): Promise<void> {
 }
 
 async function listProfiles(): Promise<MemberProfile[]> {
+  // Read path uses the index + in-isolate memory only. Cloudflare's free plan
+  // allows 1,000 KV lists/day; scanning profile:* on every ?all=1 refresh
+  // (Android polls every 3s) would exhaust that in under an hour.
   const ids = new Set<string>(memory.keys());
-  const indexed = await readProfileIndex();
-  for (const id of indexed) ids.add(id);
-  for (const key of await listKvKeys(PROFILE_KV_PREFIX)) {
-    ids.add(key.slice(PROFILE_KV_PREFIX.length));
-  }
+  for (const id of await readProfileIndex()) ids.add(id);
   const rows: MemberProfile[] = [];
   for (const id of ids) {
     if (!id) continue;
     const profile = await loadProfile(id);
     if (profile) rows.push(profile);
   }
-  if (indexed.length !== ids.size) await writeProfileIndex([...ids]);
   return rows;
 }
 
