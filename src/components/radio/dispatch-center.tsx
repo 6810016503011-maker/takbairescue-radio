@@ -20,6 +20,30 @@ import {
 const TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 const TILE_ATTR =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const SAT_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const SAT_LABELS_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+const SAT_ATTR =
+  'Tiles &copy; <a href="https://www.esri.com/">Esri</a> — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+const MAP_LAYER_KEY = "dispatch-map-layer";
+type MapLayerMode = "dark" | "satellite";
+
+function readMapLayer(): MapLayerMode {
+  try {
+    return localStorage.getItem(MAP_LAYER_KEY) === "satellite" ? "satellite" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function persistMapLayer(mode: MapLayerMode) {
+  try {
+    localStorage.setItem(MAP_LAYER_KEY, mode);
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
 
 export type DispatchCenterProps = {
   token: string;
@@ -58,6 +82,13 @@ export function DispatchCenter(props: DispatchCenterProps) {
   const markersRef = useRef<Map<string, LeafletMarker>>(new Map());
   const announceMarkersRef = useRef<Map<string, LeafletMarker>>(new Map());
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [mapLayer, setMapLayer] = useState<MapLayerMode>("dark");
+  const layersRef = useRef<{
+    osm?: import("leaflet").TileLayer;
+    sat?: import("leaflet").TileLayer;
+    labels?: import("leaflet").TileLayer;
+  }>({});
+
   const lastTalkerRef = useRef<string | null>(null);
   const talkStartedRef = useRef<number | null>(null);
   const leafletRef = useRef<typeof import("leaflet") | null>(null);
@@ -140,6 +171,31 @@ export function DispatchCenter(props: DispatchCenterProps) {
   }, []);
 
   useEffect(() => {
+    setMapLayer(readMapLayer());
+  }, []);
+
+  const applyMapLayer = useCallback((mode: MapLayerMode) => {
+    const map = mapRef.current;
+    const layers = layersRef.current;
+    const wrap = containerRef.current?.closest(".dispatch-hud__map") as HTMLElement | null;
+    wrap?.classList.toggle("is-satellite", mode === "satellite");
+    if (!map || !layers.osm || !layers.sat || !layers.labels) return;
+    if (mode === "satellite") {
+      if (map.hasLayer(layers.osm)) map.removeLayer(layers.osm);
+      if (!map.hasLayer(layers.sat)) layers.sat.addTo(map);
+      if (!map.hasLayer(layers.labels)) layers.labels.addTo(map);
+    } else {
+      if (map.hasLayer(layers.sat)) map.removeLayer(layers.sat);
+      if (map.hasLayer(layers.labels)) map.removeLayer(layers.labels);
+      if (!map.hasLayer(layers.osm)) layers.osm.addTo(map);
+    }
+  }, []);
+
+  useEffect(() => {
+    applyMapLayer(mapLayer);
+  }, [mapLayer, applyMapLayer]);
+
+  useEffect(() => {
     let cancelled = false;
     let map: LeafletMap | null = null;
     void import("leaflet").then((mod) => {
@@ -162,7 +218,17 @@ export function DispatchCenter(props: DispatchCenterProps) {
         const host = ["a", "b", "c"][Math.floor(Math.random() * 3)];
         img.src = `https://${host}.tile.openstreetmap.org/${coords.z}/${coords.x}/${coords.y}.png`;
       });
-      tiles.addTo(map);
+      const sat = L.tileLayer(SAT_URL, { attribution: SAT_ATTR, maxZoom: 19, crossOrigin: true });
+      const labels = L.tileLayer(SAT_LABELS_URL, { attribution: SAT_ATTR, maxZoom: 19, crossOrigin: true });
+      layersRef.current = { osm: tiles, sat, labels };
+      const initialLayer = readMapLayer();
+      if (initialLayer === "satellite") {
+        sat.addTo(map);
+        labels.addTo(map);
+        containerRef.current.closest(".dispatch-hud__map")?.classList.add("is-satellite");
+      } else {
+        tiles.addTo(map);
+      }
       map.setView([TAK_BAI_CENTER.lat, TAK_BAI_CENTER.lng], 13);
       map.on("click", (event: { latlng: { lat: number; lng: number } }) => {
         if (!pinEnabledRef.current) return;
@@ -171,7 +237,9 @@ export function DispatchCenter(props: DispatchCenterProps) {
       const invalidate = () => {
         const root = containerRef.current?.closest(".dispatch-hud") as HTMLElement | null;
         const viewport = window.visualViewport?.height || window.innerHeight || 0;
-        const px = Math.max(240, Math.round(viewport * 0.55));
+        const preferred = Math.round(viewport * 0.52);
+        const cap = Math.round(viewport * 0.60);
+        const px = Math.max(240, Math.min(preferred, Math.max(cap, 240)));
         root?.style.setProperty("--map-height", `${px}px`);
         map?.invalidateSize({ animate: false });
       };
@@ -343,8 +411,34 @@ export function DispatchCenter(props: DispatchCenterProps) {
       ) : null}
 
       <div className="dispatch-hud__body">
-        <div className="dispatch-hud__map">
+        <div className={"dispatch-hud__map" + (mapLayer === "satellite" ? " is-satellite" : "")}>
           <div ref={containerRef} style={{ height: "100%", minHeight: "100%" }} />
+          <div className="dispatch-hud__layers" role="group" aria-label="ชั้นแผนที่">
+            <button
+              type="button"
+              className={mapLayer === "dark" ? "is-active" : undefined}
+              aria-pressed={mapLayer === "dark"}
+              onClick={() => {
+                setMapLayer("dark");
+                persistMapLayer("dark");
+                applyMapLayer("dark");
+              }}
+            >
+              มืด
+            </button>
+            <button
+              type="button"
+              className={mapLayer === "satellite" ? "is-active" : undefined}
+              aria-pressed={mapLayer === "satellite"}
+              onClick={() => {
+                setMapLayer("satellite");
+                persistMapLayer("satellite");
+                applyMapLayer("satellite");
+              }}
+            >
+              ดาวเทียม
+            </button>
+          </div>
           <div className="dispatch-hud__float">
             <div className="dispatch-hud__wave" aria-hidden="true">
               {bars.map((height, index) => (
