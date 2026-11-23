@@ -247,3 +247,25 @@ export async function writeKvJson(key: string, value: unknown): Promise<boolean>
     return false;
   }
 }
+
+export async function listKvKeys(prefix: string): Promise<string[]> {
+  const kv = kvNamespaceFromContext(requestBlobsContext);
+  if (!kv?.list) return [];
+  const names: string[] = [];
+  let cursor: string | undefined;
+  try {
+    for (let i = 0; i < 20; i += 1) {
+      const page = await kv.list({ prefix, limit: 1000, ...(cursor ? { cursor } : {}) });
+      for (const key of page.keys) {
+        if (key.name.startsWith(prefix)) names.push(key.name);
+      }
+      if (page.list_complete || !page.cursor) break;
+      cursor = page.cursor;
+    }
+    lastKvReadError = null;
+  } catch (error) {
+    lastKvReadError = classifyKvError(error);
+  }
+  return names;
+}
+

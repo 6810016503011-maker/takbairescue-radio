@@ -10,6 +10,7 @@ import { DISPATCH_DATA_TOPIC, encodeDispatchBytes, type DispatchPayload } from "
 import { handleIncomingDispatch } from "@/lib/dispatch-client";
 import {
   endReplayClip,
+  getReplayContext,
   notifyLiveReceive,
   pushReplayPcm,
   startReplayClip,
@@ -709,33 +710,34 @@ function applyRemoteVolume(transmitting: boolean, volume: number) {
   });
 }
 
-function attachRemoteAudio(track: RemoteAudioTrack, volume: number, transmitting: boolean) {
+function attachRemoteAudio(track: RemoteAudioTrack, volume: number, transmitting: boolean, speaker?: string) {
   if (track.kind !== "audio") return;
   const element = track.attach();
   element.dataset["radioRemoteAudio"] = "true";
   element.autoplay = true;
   element.volume = transmitting ? 0 : volume;
   audioRoot().append(element);
-  tapRemoteReplay(track);
+  tapRemoteReplay(track, speaker);
 }
 
-function tapRemoteReplay(track: RemoteAudioTrack): void {
+const replayTaps: AudioNode[] = [];
+
+function tapRemoteReplay(track: RemoteAudioTrack, speaker?: string): void {
   try {
     const mediaTrack = track.mediaStreamTrack;
     if (!mediaTrack) return;
-    const Ctor = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctor) return;
-    const ctx = new Ctor();
+    const ctx = getReplayContext();
     const source = ctx.createMediaStreamSource(new MediaStream([mediaTrack]));
     const processor = ctx.createScriptProcessor(4096, 1, 1);
     const gain = ctx.createGain();
     gain.gain.value = 0;
     processor.onaudioprocess = (event) => {
-      pushReplayPcm(event.inputBuffer.getChannelData(0), ctx.sampleRate);
+      pushReplayPcm(event.inputBuffer.getChannelData(0), ctx.sampleRate, speaker);
     };
     source.connect(processor);
     processor.connect(gain);
     gain.connect(ctx.destination);
+    replayTaps.push(source, processor, gain);
   } catch (error) {
     console.error(error);
   }
@@ -912,7 +914,7 @@ async function connectRoom(input: {
     input.onUnexpectedDisconnect(reason);
   });
   room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
-    attachRemoteAudio(track, input.volumeRef.current, false);
+    attachRemoteAudio(track, input.volumeRef.current, false, participant.identity);
     if (!participant.isLocal && track.kind === "audio") {
       notifyLiveReceive(true);
       startReplayClip(participant.identity);
@@ -941,7 +943,11 @@ async function connectRoom(input: {
     input.refreshFloor(room);
     input.refreshParticipants(room);
   });
-  room.on(RoomEvent.TrackUnmuted, () => {
+  room.on(RoomEvent.TrackUnmuted, (publication, participant) => {
+    if (publication.source === Track.Source.Microphone && !participant.isLocal) {
+      notifyLiveReceive(true);
+      startReplayClip(participant.identity);
+    }
     input.refreshFloor(room);
     input.refreshParticipants(room);
   });

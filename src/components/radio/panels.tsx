@@ -302,54 +302,20 @@ export function RadioPanel({
         className="overflow-hidden border-primary/15 bg-primary text-primary-foreground shadow-[0_20px_50px_-34px_var(--color-primary)]"
         label="แผงควบคุมวิทยุ"
       >
+        <TalkerHero
+          token={token}
+          myIdentity={callsign}
+          activeSpeaker={activeSpeaker}
+          transmitting={transmitting}
+          members={members}
+          channelName={copy.detail}
+          memberCount={participantCount}
+          linked={linked}
+          onChannels={onChannels}
+        />
         <div className="grid lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="p-5 sm:p-7">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-sm font-semibold text-primary-foreground/70">
-                  <RadioTower className="size-4" aria-hidden="true" />
-                  {copy.title}
-                </div>
-                <h2 className="mt-2 text-xl font-extrabold leading-tight sm:text-2xl">
-                  {copy.detail}
-                </h2>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
-                onClick={onChannels}
-                aria-label="ดูช่องสื่อสาร"
-              >
-                <ChevronRight />
-              </Button>
-            </div>
-            <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-primary-foreground/15 py-3 text-sm">
-              {busyMessage ? (
-                <span className="font-semibold">{busyMessage}</span>
-              ) : (
-                <>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`size-2.5 rounded-full ${linked ? "bg-status-good" : "bg-status-warning"}`}
-                      aria-hidden="true"
-                    />
-                    <span className="font-semibold">
-                      {linked ? "เชื่อมต่อเสียงแล้ว" : "ยังไม่มีการเชื่อมต่อเสียง"}
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-            <TalkerHero
-              token={token}
-              myIdentity={callsign}
-              activeSpeaker={activeSpeaker}
-              transmitting={transmitting}
-              members={members}
-            />
-            <div className="mt-4 flex flex-col items-center">
+            <div className="mt-1 flex flex-col items-center">
               <Button
                 type="button"
                 variant="ghost"

@@ -41,14 +41,27 @@ export function getPlayingReplayId(): string | null {
   return playingId;
 }
 
+const UNKNOWN = "ไม่ทราบชื่อ";
+
 export function startReplayClip(speaker: string, sampleRate = 48000): void {
-  if (open) endReplayClip();
-  const name = speaker.trim() || "ไม่ทราบชื่อ";
-  open = { speaker: name, startedAt: Date.now(), sampleRate, chunks: [] };
+  const name = speaker.trim() || UNKNOWN;
+  const rate = sampleRate > 0 ? sampleRate : 48000;
+  if (open) {
+    if (open.speaker === name || open.speaker === UNKNOWN || name === UNKNOWN) {
+      if (name !== UNKNOWN) open.speaker = name;
+      if (rate > 0) open.sampleRate = rate;
+      return;
+    }
+    endReplayClip();
+  }
+  open = { speaker: name, startedAt: Date.now(), sampleRate: rate, chunks: [] };
 }
 
-export function pushReplayPcm(samples: Float32Array, sampleRate?: number): void {
-  if (!open || samples.length === 0) return;
+export function pushReplayPcm(samples: Float32Array, sampleRate?: number, speaker?: string): void {
+  if (samples.length === 0) return;
+  if (!open) startReplayClip(speaker || UNKNOWN, sampleRate ?? 8000);
+  else if (speaker && speaker.trim() && open.speaker === UNKNOWN) open.speaker = speaker.trim();
+  if (!open) return;
   if (sampleRate && sampleRate > 0) open.sampleRate = sampleRate;
   const copy = new Float32Array(samples.length);
   copy.set(samples);
@@ -108,28 +121,50 @@ function context(): AudioContext {
   return replayContext;
 }
 
-export function playReplayClip(id: string): boolean {
-  const clip = clips.find((item) => item.id === id);
-  if (!clip) return false;
-  stopReplayPlayback();
+/** Shared, resume-able context for capturing RX PCM and playing clips. */
+export function getReplayContext(): AudioContext {
   const ctx = context();
   void ctx.resume();
-  const buffer = ctx.createBuffer(1, clip.samples.length, clip.sampleRate);
-  buffer.getChannelData(0).set(clip.samples);
-  const source = ctx.createBufferSource();
-  source.buffer = buffer;
-  source.connect(ctx.destination);
-  source.onended = () => {
-    if (playingId === id) {
-      playingId = null;
-      sourceNode = null;
-      emit();
-    }
+  return ctx;
+}
+
+export function playReplayClip(id: string): boolean {
+  const clip = clips.find((item) => item.id === id);
+  if (!clip || clip.samples.length === 0) return false;
+  stopReplayPlayback();
+  const ctx = context();
+  const start = () => {
+    if (playingId && playingId !== id) return;
+    const rate = clip.sampleRate > 0 ? clip.sampleRate : ctx.sampleRate || 8000;
+    const buffer = ctx.createBuffer(1, clip.samples.length, rate);
+    buffer.getChannelData(0).set(clip.samples);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.onended = () => {
+      if (playingId === id) {
+        playingId = null;
+        sourceNode = null;
+        emit();
+      }
+    };
+    sourceNode = source;
+    playingId = id;
+    source.start();
+    emit();
   };
-  sourceNode = source;
   playingId = id;
-  source.start();
   emit();
+  if (ctx.state === "suspended") {
+    void ctx.resume().then(start).catch(() => {
+      if (playingId === id) {
+        playingId = null;
+        emit();
+      }
+    });
+  } else {
+    start();
+  }
   return true;
 }
 

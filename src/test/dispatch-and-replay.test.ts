@@ -230,6 +230,49 @@ describe("replay buffer", () => {
     notifyLiveReceive(true);
     expect(getPlayingReplayId()).toBeNull();
   });
+
+  it("starts a clip from PCM even if startReplayClip was not called first", () => {
+    clearReplay();
+    pushReplayPcm(new Float32Array(8000), 8000, "WS-01");
+    const clip = endReplayClip();
+    expect(clip?.speaker).toBe("WS-01");
+    expect(clip?.durationMs).toBeGreaterThanOrEqual(900);
+  });
+
+  it("does not discard a short first take when startReplayClip is repeated for the same speaker", () => {
+    clearReplay();
+    startReplayClip("P09-A", 8000);
+    pushReplayPcm(new Float32Array(4000), 8000);
+    startReplayClip("P09-A", 8000);
+    pushReplayPcm(new Float32Array(4000), 8000);
+    const clip = endReplayClip();
+    expect(clip?.speaker).toBe("P09-A");
+    expect(clip && clip.samples.length).toBe(8000);
+  });
+});
+
+describe("profile live updates", () => {
+  it("parses a profile_updated payload from LiveKit or the WS relay", () => {
+    const payload = parseDispatchPayload({
+      t: "profile_updated",
+      type: "profile_updated",
+      identity: "A-01",
+      callsign: "TAKBAI-1",
+      displayName: "อาสา",
+      unit: "ชุดกู้ภัย",
+      photoVersion: 3,
+      updatedAt: "2026-11-23T10:00:00.000Z",
+    });
+    expect(payload).toEqual({
+      t: "profile_updated",
+      identity: "A-01",
+      callsign: "TAKBAI-1",
+      displayName: "อาสา",
+      unit: "ชุดกู้ภัย",
+      photoVersion: 3,
+      updatedAt: "2026-11-23T10:00:00.000Z",
+    });
+  });
 });
 
 describe("security headers for maps and GPS", () => {

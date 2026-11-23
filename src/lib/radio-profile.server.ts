@@ -1,5 +1,6 @@
 import { asRecord, isResponse, jsonResponse, methodNotAllowed, readJsonBody } from "@/lib/api-response";
 import {
+  PROFILE_INDEX_KEY,
   PROFILE_KV_PREFIX,
   PROFILE_PHOTO_MAX,
   PROFILE_PHOTO_PREFIX,
@@ -10,7 +11,7 @@ import { clientIp, consumeRateLimit } from "@/lib/rate-limit";
 import { normalizeCallsign } from "@/lib/radio-access";
 import { verifyParticipantToken } from "@/lib/radio-admin.server";
 import { resolveEffectiveConfig } from "@/lib/radio-auth.server";
-import { getRadioRepository, readKvJson, writeKvJson } from "@/lib/radio-repository";
+import { getRadioRepository, listKvKeys, readKvJson, writeKvJson } from "@/lib/radio-repository";
 
 const POST_LIMIT = 30;
 const WINDOW_MS = 60 * 1000;
@@ -166,10 +167,40 @@ async function loadProfile(identity: string): Promise<MemberProfile | null> {
 async function saveProfile(profile: MemberProfile): Promise<void> {
   memory.set(profile.identity, profile);
   await writeKvJson(PROFILE_KV_PREFIX + profile.identity, profile);
+  await addToProfileIndex(profile.identity);
 }
 
 async function listProfiles(): Promise<MemberProfile[]> {
-  return [...memory.values()];
+  const ids = new Set<string>(memory.keys());
+  const indexed = await readProfileIndex();
+  for (const id of indexed) ids.add(id);
+  for (const key of await listKvKeys(PROFILE_KV_PREFIX)) {
+    ids.add(key.slice(PROFILE_KV_PREFIX.length));
+  }
+  const rows: MemberProfile[] = [];
+  for (const id of ids) {
+    if (!id) continue;
+    const profile = await loadProfile(id);
+    if (profile) rows.push(profile);
+  }
+  if (indexed.length !== ids.size) await writeProfileIndex([...ids]);
+  return rows;
+}
+
+async function readProfileIndex(): Promise<string[]> {
+  const stored = await readKvJson(PROFILE_INDEX_KEY);
+  if (!Array.isArray(stored)) return [];
+  return stored.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
+
+async function writeProfileIndex(ids: string[]): Promise<void> {
+  await writeKvJson(PROFILE_INDEX_KEY, [...new Set(ids)].sort());
+}
+
+async function addToProfileIndex(identity: string): Promise<void> {
+  const current = await readProfileIndex();
+  if (current.includes(identity)) return;
+  await writeProfileIndex([...current, identity]);
 }
 
 async function callsignTaken(callsign: string, except: string): Promise<boolean> {
