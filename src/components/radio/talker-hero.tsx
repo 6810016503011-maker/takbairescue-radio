@@ -49,9 +49,10 @@ export function TalkerHero(props: {
       : null;
   const initials = initialsOf(callsign);
   const talking = Boolean(liveId);
+  const mode = props.transmitting ? "is-tx" : talking ? "is-rx" : "is-idle";
 
   return (
-    <div className={`talker-banner${talking ? " is-live" : " is-idle"}`} role="status" aria-live="polite">
+    <div className={`talker-banner ${mode}`} role="status" aria-live="polite">
       {talking ? (
         <div className={`talker-banner__avatar is-live${zello ? " is-zello" : ""}`}>
           {photo ? <img src={photo} alt="" /> : <span>{zello ? "Z" : initials}</span>}

@@ -64,6 +64,20 @@
   border: 1px solid color-mix(in oklab, var(--hud-red) 40%, transparent);
   border-radius: 0.9rem;
 }
+.dispatch-hud__face {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  object-fit: cover;
+  flex: none;
+  background: #222;
+}
+.dispatch-hud__face.is-row { width: 28px; height: 28px; }
+.dispatch-marker__dot.is-photo {
+  background-size: cover;
+  background-position: center;
+  background-color: #222;
+}
 .dispatch-hud__talker-name {
   font-size: 1.05rem;
   font-weight: 800;
@@ -348,9 +362,12 @@
   min-height: 64px;
   height: auto;
   padding: 0.5rem 0.55rem 0.5rem 1rem;
-  background: #111111;
+  background: #1E3A8A;
   color: #ffffff;
 }
+.talker-banner.is-idle { background: #1E3A8A; }
+.talker-banner.is-tx { background: #166534; }
+.talker-banner.is-rx { background: #BE2323; }
 .talker-banner__logo {
   position: relative;
   flex: none;
@@ -388,10 +405,12 @@
   height: 9px;
   border-radius: 99px;
   background: #22c55e;
-  border: 2px solid #111111;
+  border: 2px solid #1E3A8A;
   box-sizing: content-box;
 }
-.talker-banner.is-idle .talker-banner__dot { background: #22c55e; }
+.talker-banner.is-idle .talker-banner__dot { background: #22c55e; border-color: #1E3A8A; }
+.talker-banner.is-tx .talker-banner__dot { border-color: #166534; }
+.talker-banner.is-rx .talker-banner__dot { border-color: #BE2323; }
 .talker-banner__text { min-width: 0; flex: 1; }
 .talker-banner__title {
   font-size: 0.98rem;
@@ -406,7 +425,7 @@
   margin-top: 1px;
   font-size: 0.78rem;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.62);
+  color: rgba(255, 255, 255, 0.88);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
