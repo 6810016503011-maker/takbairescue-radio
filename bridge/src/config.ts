@@ -20,7 +20,6 @@ export type BridgeConfig = {
   frameMs: 20;
   recycleAfterZello: boolean;
   backupWsSecret: string;
-  radioDoUrl: string;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): BridgeConfig {
@@ -56,7 +55,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BridgeConfig {
     frameMs: 20,
     recycleAfterZello: env["RECYCLE_AFTER_ZELLO"]?.trim() === "1",
     backupWsSecret: env["BACKUP_WS_SECRET"]?.trim() ?? "",
-    radioDoUrl: (env["RADIO_DO_URL"] ?? env["RADIO_RELAY_URL"] ?? "").trim().replace(/\/$/, ""),
   };
 }
 

@@ -16,7 +16,6 @@ import {
   superviseDelayMs,
 } from "./reconnect.js";
 import { BackupRelay } from "./backup-relay.js";
-import { attachRoomGateway, DoUplink } from "./do-uplink.js";
 import { LIVEKIT_OUTPUT_RATE } from "./audio-pipeline.js";
 
 const startedAt = Date.now();
@@ -25,7 +24,6 @@ let zello: LinkState | "online" | "offline" = "disconnected";
 let floor: Floor = { holder: "idle" };
 let livekitError: string | null = null;
 const backupRelays: { current: BackupRelay | null } = { current: null };
-const doUplink: { current: DoUplink | null } = { current: null };
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -78,38 +76,9 @@ async function main(): Promise<void> {
       ensurePatch(config).livekitStop(identity, "backup-ws");
     },
   });
+  backup.attach(statusServer);
   backupRelays.current = backup;
-  attachRoomGateway(statusServer, {
-    local: backup,
-    doUrl: config.radioDoUrl,
-    secret: config.backupWsSecret,
-    defaultRoom: backupRoom,
-  });
-  if (config.radioDoUrl && config.backupWsSecret) {
-    const uplink = new DoUplink({
-      url: config.radioDoUrl,
-      secret: config.backupWsSecret,
-      room: backupRoom,
-      identity: config.botIdentity || "Zello",
-      hooks: {
-        onTalkStart: (identity) => {
-          if (livekit === "connected") return;
-          ensurePatch(config).livekitStart(identity, false);
-        },
-        onPcm: (identity, pcm) => {
-          if (livekit === "connected") return;
-          ensurePatch(config).livekitFrame(identity, pcm);
-        },
-        onTalkStop: (identity) => {
-          if (livekit === "connected") return;
-          ensurePatch(config).livekitStop(identity, "backup-ws");
-        },
-      },
-    });
-    doUplink.current = uplink;
-    uplink.start();
-    console.info(`Backup sockets proxy to ${config.radioDoUrl}/room/${backupRoom} with local fallback`);
-  } else if (!config.backupWsSecret) {
+  if (!config.backupWsSecret) {
     console.warn("BACKUP_WS_SECRET is not set; backup WebSocket clients will be denied");
   } else {
     console.info(`Backup WebSocket relay ready on /room/${backupRoom}`);
@@ -150,8 +119,7 @@ function ensurePatch(config: BridgeConfig): CrossPatch {
     send: async (pcm) => {
       await sessions.livekit?.publishPcm(pcm);
       if (livekit !== "connected" && floor.holder === "zello" && floor.speaker) {
-        if (doUplink.current?.connected) doUplink.current.zelloPcm(floor.speaker, pcm, LIVEKIT_OUTPUT_RATE);
-        else backupRelays.current?.zelloPcm(floor.speaker, pcm, LIVEKIT_OUTPUT_RATE);
+        backupRelays.current?.zelloPcm(floor.speaker, pcm, LIVEKIT_OUTPUT_RATE);
       }
     },
   }, {
@@ -291,20 +259,14 @@ async function runZello(config: BridgeConfig, signal: AbortSignal): Promise<void
         backupRelays.current?.setLinkPresence(true, config.botIdentity);
       },
       onStreamStart: (speaker, streamId, incoming) => {
-        if (livekit !== "connected") {
-          if (doUplink.current?.connected) doUplink.current.zelloStart(speaker);
-          else backupRelays.current?.zelloStart(speaker);
-        }
+        if (livekit !== "connected") backupRelays.current?.zelloStart(speaker);
         patch.zelloStart(speaker, streamId, incoming);
       },
       onAudio: (streamId, opus, packetId) => patch.zelloAudio(streamId, opus, packetId),
       onStreamStop: (streamId) => {
         const speaker = floor.holder === "zello" ? floor.speaker : null;
         patch.zelloStop(streamId);
-        if (speaker) {
-          if (doUplink.current?.connected) doUplink.current.zelloStop(speaker);
-          else backupRelays.current?.zelloStop(speaker);
-        }
+        if (speaker) backupRelays.current?.zelloStop(speaker);
       },
       onClose: () => {
         zello = "disconnected";

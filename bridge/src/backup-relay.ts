@@ -66,21 +66,13 @@ export class BackupRelay {
         return;
       }
       const roomName = decodeURIComponent(match[1] ?? "");
-      this.upgrade(request, socket, head, roomName);
+      this.wss.handleUpgrade(request, socket, head, (ws) => {
+        this.accept(ws, roomName);
+      });
     });
   }
 
-  upgrade(request: IncomingMessage, socket: Socket, head: Buffer, roomName: string): void {
-    this.wss.handleUpgrade(request, socket, head, (ws) => {
-      this.accept(ws, roomName);
-    });
-  }
-
-  server(): WebSocketServer {
-    return this.wss;
-  }
-
-    clientCount(roomName = this.defaultRoom): number {
+  clientCount(roomName = this.defaultRoom): number {
     return this.room(roomName).size;
   }
 
