@@ -304,7 +304,7 @@ private val OnGold: Color get() = WebOnPrimary
  */
 @Composable
 fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit) {
-    val linked = ui.connection == ConnectionState.CONNECTED
+    val linked = ui.linkUp || ui.connection == ConnectionState.CONNECTED
     val ready = ui.pttEnabled
     val copy = channelCopy(ui.channel)
     val speaker = when {
@@ -343,7 +343,7 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
                             Text(
                                 when {
                                     ui.remoteOff -> "ผู้ดูแลสั่งปิดวิทยุ"
-                                    linked -> "เชื่อมต่อเสียงแล้ว"
+                                    linked -> "เชื่อมต่อเสียงแล้ว" + (ui.transportLabel?.let { " · $it" } ?: "")
                                     ui.connection == ConnectionState.RECONNECTING && ui.reconnectAttempt > 0 -> "กำลังต่อใหม่ (ครั้งที่ ${ui.reconnectAttempt})"
                                     ui.connection == ConnectionState.OFFLINE -> "ยังไม่มีการเชื่อมต่อเสียง"
                                     else -> connectionLabel(ui.connection)
@@ -466,7 +466,7 @@ private fun MeterBar(label: String, level: Double) {
 
 @Composable
 fun ChannelsScreen(ui: RadioUiState, done: () -> Unit) {
-    val linked = ui.connection == ConnectionState.CONNECTED
+    val linked = ui.linkUp || ui.connection == ConnectionState.CONNECTED
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         PageHeading("ช่องสื่อสาร", "เลือกห้อง แล้วกลับไปพูดที่หน้าวิทยุ")
         listOf(

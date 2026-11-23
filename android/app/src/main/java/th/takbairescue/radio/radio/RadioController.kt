@@ -33,6 +33,7 @@ import th.takbairescue.radio.core.RadioMember
 import th.takbairescue.radio.core.RadioRole
 import th.takbairescue.radio.core.ToneRules
 import th.takbairescue.radio.core.ReconnectPolicy
+import th.takbairescue.radio.core.chooseTransport
 import th.takbairescue.radio.core.ZelloBridgeStatus
 import th.takbairescue.radio.core.connectErrorMessage
 import th.takbairescue.radio.core.disconnectErrorMessage
@@ -74,6 +75,9 @@ data class RadioUiState(
     val notice: String? = null,
     val talkSecondsLeft: Int? = null,
     val vox: Boolean = false,
+    val transportLabel: String? = null,
+    val useBackup: Boolean = false,
+    val linkUp: Boolean = false,
 )
 
 /**
@@ -229,9 +233,9 @@ object RadioController : LiveKitEngine.Listener {
             _ui.update { it.copy(powered = true, reconnectAttempt = 0, statusMessage = if (micGranted()) null else MIC_DENIED) }
             startSessionRefresh()
             startTick()
-            if (_ui.value.channel == RadioChannel.BACKUP) startBackup()
             checkControl()
         }
+        syncBackupTransport()
         ok
     }
 
@@ -376,7 +380,7 @@ object RadioController : LiveKitEngine.Listener {
     }
 
     private fun routePtt(held: Boolean) {
-        if (_ui.value.channel == RadioChannel.BACKUP && backup != null) backup?.setHeld(held) else engine.setPtt(held)
+        if (useBackupTransport()) backup?.setHeld(held) else engine.setPtt(held)
     }
 
     override fun onFloorDenied(holder: String?) {
@@ -395,7 +399,7 @@ object RadioController : LiveKitEngine.Listener {
         ptt.releaseAll("channel")
         prefs.channel = next.name
         _ui.update { it.copy(channel = next) }
-        if (next == RadioChannel.BACKUP) startBackup() else stopBackup()
+        syncBackupTransport()
         syncZelloPolling()
     }
 
@@ -459,22 +463,42 @@ object RadioController : LiveKitEngine.Listener {
         val b = backup?.state?.value
         val backupBusy = b?.busy?.let { "ช่องไม่ว่าง · $it กำลังพูด" }
         val zelloBusy = if (s.zello.busy) (s.zello.speaker?.let { "ช่องไม่ว่าง · $it กำลังพูด" } ?: "ช่องไม่ว่าง") else null
-        val busy = when (s.channel) {
-            RadioChannel.BACKUP -> backupBusy
+        val backupAvailable = setupBackupUrl != null && current != null && s.wantOn && !s.remoteOff
+        val choice = chooseTransport(s.channel, s.wantOn && !s.remoteOff, engine.isConnected, backupAvailable)
+        val backupReady = b != null && (
+            b.status == BackupStatus.CONNECTED ||
+            b.status == BackupStatus.RECEIVING ||
+            b.status == BackupStatus.TRANSMITTING
+        )
+        val busy = if (choice.useBackup) backupBusy else when (s.channel) {
             RadioChannel.ZELLO -> zelloBusy ?: mainBusy
-            RadioChannel.MAIN -> mainBusy
+            else -> mainBusy
         }
-        val pttEnabled = when (s.channel) {
-            RadioChannel.BACKUP -> mainPtt && b != null && b.busy == null
+        val pttEnabled = if (choice.useBackup) {
+            s.wantOn && !s.remoteOff && backupReady && b?.busy == null && micGranted()
+        } else when (s.channel) {
             RadioChannel.ZELLO -> mainPtt && !s.zello.busy
-            RadioChannel.MAIN -> mainPtt
+            else -> mainPtt
         }
-        val onBackup = s.channel == RadioChannel.BACKUP && b != null
+        val onBackup = choice.useBackup && b != null
         val transmitting = if (onBackup) b!!.status == BackupStatus.TRANSMITTING else transmittingMainCache
         return s.copy(
             busyMessage = busy, pttEnabled = pttEnabled, transmitting = transmitting,
             rx = if (onBackup) b!!.rx else s.rx, tx = if (onBackup) b!!.tx else if (transmitting) s.tx else 0.0,
+            transportLabel = choice.label,
+            useBackup = choice.useBackup,
+            linkUp = if (choice.useBackup) backupReady else engine.isConnected,
         )
+    }
+
+    private fun useBackupTransport(): Boolean = _ui.value.useBackup
+
+    private fun syncBackupTransport() {
+        val s = _ui.value
+        val backupAvailable = setupBackupUrl != null && current != null && s.wantOn && !s.remoteOff
+        val choice = chooseTransport(s.channel, s.wantOn && !s.remoteOff, engine.isConnected, backupAvailable)
+        if (choice.useBackup) startBackup() else if (s.channel != RadioChannel.BACKUP) stopBackup()
+        _ui.update { recompute(it) }
     }
 
     // ---------------------------------------------------------------- engine callbacks
@@ -511,6 +535,7 @@ object RadioController : LiveKitEngine.Listener {
                 )
             }
             scheduleReconnect()
+            syncBackupTransport()
         }
     }
 
