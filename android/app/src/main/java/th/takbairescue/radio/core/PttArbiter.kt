@@ -100,5 +100,5 @@ object ReconnectPolicy {
         if (quotaExceeded) QUOTA_DELAY_MS else steps[attempt.coerceIn(0, steps.size - 1)]
 
     /** Backup channel keeps the web rule: 0.5 s doubling, max 8 s. */
-    fun backupDelay(attempt: Int): Long = minOf(8_000L, 500L * (1L shl attempt.coerceIn(0, 10)))
+    fun backupDelay(attempt: Int): Long = minOf(30_000L, 500L * (1L shl attempt.coerceIn(0, 10)))
 }

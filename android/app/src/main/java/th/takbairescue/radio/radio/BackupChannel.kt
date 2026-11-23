@@ -53,6 +53,7 @@ class BackupChannel(
     private val room: String,
     private val getTicket: suspend () -> String?,
     private val onEnded: (String) -> Unit,
+    private val fallbackUrl: String? = null,
 ) {
     private val _state = MutableStateFlow(BackupState())
     val state: StateFlow<BackupState> = _state
@@ -62,6 +63,8 @@ class BackupChannel(
     @Volatile private var closed = true
     private var attempt = 0
     private var retryJob: Job? = null
+    private var heartbeatJob: Job? = null
+    private var urlIndex = 0
     @Volatile private var wantMic = false
     @Volatile private var transmitting = false
     private var capture: Thread? = null
@@ -80,6 +83,7 @@ class BackupChannel(
         wantMic = false
         stopMic()
         retryJob?.cancel(); retryJob = null
+        stopHeartbeat()
         runCatching { socket?.close(1000, "bye") }
         socket = null
         playback?.close(); playback = null
@@ -101,10 +105,18 @@ class BackupChannel(
 
     private fun status(s: BackupStatus) = _state.update { it.copy(status = s) }
 
+    private fun relayUrls(): List<String> =
+        listOf(url, fallbackUrl ?: "")
+            .map { it.trim().trimEnd('/') }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
     private fun open() {
         if (closed) return
         status(BackupStatus.CONNECTING)
-        val target = "${url.trimEnd('/')}/room/$room"
+        val urls = relayUrls()
+        val base = urls[urlIndex % urls.size]
+        val target = "$base/room/$room"
         val ws = client.newWebSocket(Request.Builder().url(target).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 scope.launch {
@@ -125,16 +137,35 @@ class BackupChannel(
     private fun lost(ws: WebSocket) {
         if (ws !== socket || closed) return
         stopMic()
+        stopHeartbeat()
         status(BackupStatus.DISCONNECTED)
+        val urls = relayUrls()
+        if (urls.size > 1) urlIndex = (urlIndex + 1) % urls.size
         val delayMs = ReconnectPolicy.backupDelay(attempt)
         attempt += 1
         retryJob = scope.launch { delay(delayMs); if (!closed) open() }
     }
 
+    private fun startHeartbeat() {
+        stopHeartbeat()
+        heartbeatJob = scope.launch {
+            while (!closed) {
+                delay(15_000)
+                socket?.send("""{"type":"ping"}""")
+            }
+        }
+    }
+
+    private fun stopHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+    }
+
     private fun onControl(raw: String) {
         val m = runCatching { JSONObject(raw) }.getOrNull() ?: return
         when (m.optString("type")) {
-            "ok" -> { attempt = 0; status(if (transmitting) BackupStatus.TRANSMITTING else BackupStatus.CONNECTED) }
+            "ok" -> { attempt = 0; startHeartbeat(); status(if (transmitting) BackupStatus.TRANSMITTING else BackupStatus.CONNECTED) }
+            "pong" -> Unit
             "deny" -> socket?.close(4001, "deny")
             "grant" -> if (!wantMic) send(JSONObject().put("type", "ptt").put("down", false)) else startMic()
             "busy" -> {

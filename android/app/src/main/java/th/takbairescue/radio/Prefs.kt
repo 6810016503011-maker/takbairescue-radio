@@ -35,8 +35,12 @@ class Prefs(context: Context) {
         get() = p.getString("lastBackupUrl", "") ?: ""
         set(v) = p.edit().putString("lastBackupUrl", v).apply()
 
+    var lastBackupFallbackUrl: String
+        get() = p.getString("lastBackupFallbackUrl", "") ?: ""
+        set(v) = p.edit().putString("lastBackupFallbackUrl", v).apply()
+
     var preferBackup: Boolean
-        get() = p.getBoolean("preferBackup", false)
+        get() = p.getBoolean("preferBackup", true)
         set(v) { p.edit().putBoolean("preferBackup", v).commit() }
 
     var noiseSuppression: Boolean
