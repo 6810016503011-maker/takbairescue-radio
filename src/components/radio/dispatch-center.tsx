@@ -53,6 +53,7 @@ export function DispatchCenter(props: DispatchCenterProps) {
   const [pinEnabled, setPinEnabled] = useState(false);
   const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
   const [sending, setSending] = useState(false);
+  const [sheet, setSheet] = useState<"history" | "announce">("history");
   const mapRef = useRef<LeafletMap | null>(null);
   const markersRef = useRef<Map<string, LeafletMarker>>(new Map());
   const announceMarkersRef = useRef<Map<string, LeafletMarker>>(new Map());
@@ -85,6 +86,11 @@ export function DispatchCenter(props: DispatchCenterProps) {
     }
   }, [talker, state.positions]);
 
+  useEffect(() => {
+    const id = window.setTimeout(() => mapRef.current?.invalidateSize({ animate: false }), 50);
+    return () => window.clearTimeout(id);
+  }, [sheet, talker]);
+
   const refresh = useCallback(async () => {
     const next = await fetchDispatchState(props.token);
     if (next) setState(next);
@@ -115,6 +121,7 @@ export function DispatchCenter(props: DispatchCenterProps) {
         if (payload.down && payload.i === lastTalkerRef.current) flyTo(payload.lat, payload.lng);
         return;
       }
+      if (payload.t !== "announce") return;
       setState((current) => ({
         ...current,
         announcements: [
@@ -168,10 +175,16 @@ export function DispatchCenter(props: DispatchCenterProps) {
       const later = [window.setTimeout(invalidate, 200), window.setTimeout(invalidate, 800)];
       const observer = new ResizeObserver(() => invalidate());
       observer.observe(containerRef.current);
+      window.addEventListener("orientationchange", invalidate);
+      window.addEventListener("resize", invalidate);
+      visualViewport?.addEventListener("resize", invalidate);
       mapRef.current = map;
       syncMarkers();
       (map as unknown as { __hudCleanup?: () => void }).__hudCleanup = () => {
         observer.disconnect();
+        window.removeEventListener("orientationchange", invalidate);
+        window.removeEventListener("resize", invalidate);
+        visualViewport?.removeEventListener("resize", invalidate);
         later.forEach((id) => window.clearTimeout(id));
       };
     });
@@ -303,18 +316,19 @@ export function DispatchCenter(props: DispatchCenterProps) {
   return (
     <section className="dispatch-hud" aria-label="ศูนย์สั่งการ">
       <div className="dispatch-hud__status">
-        <span className={`dispatch-hud__dot${props.online ? "" : " is-down"}`} aria-hidden="true" />
-        <span>{props.online ? "🟢 ระบบออนไลน์" : "🔴 ระบบออฟไลน์"}</span>
-        <span>🎙️ ผู้พูดล่าสุด: {talker ?? lastSpeaker(state.history) ?? "—"}</span>
-        <span>{channelName}</span>
-        <span className="dispatch-hud__timer">TX {formatTxClock(talker ? talkMs : 0)}</span>
-        <span>สมาชิกออนไลน์ {props.participantCount} คน</span>
+        <span className="dispatch-hud__chip">
+          <span className={`dispatch-hud__dot${props.online ? "" : " is-down"}`} aria-hidden="true" />
+          {props.online ? "ออนไลน์" : "ออฟไลน์"}
+        </span>
+        <span className="dispatch-hud__chip">{channelName}</span>
+        <span className="dispatch-hud__chip">สมาชิก {props.participantCount} คน</span>
+        <span className="dispatch-hud__chip dispatch-hud__timer">TX {formatTxClock(talker ? talkMs : 0)}</span>
       </div>
 
       {talker ? (
         <div className="dispatch-hud__talker" role="status">
           <div>
-            <div className="dispatch-hud__talker-name">🎙️ {talker}</div>
+            <div className="dispatch-hud__talker-name">🎙️ {displayLabel(getProfile(talker), talker)}</div>
             <div>กำลังพูด · {channelName}</div>
           </div>
           <div className="dispatch-hud__timer" style={{ fontSize: "1.8rem" }}>
@@ -325,7 +339,7 @@ export function DispatchCenter(props: DispatchCenterProps) {
 
       <div className="dispatch-hud__body">
         <div className="dispatch-hud__map">
-          <div ref={containerRef} style={{ height: "100%", minHeight: 420 }} />
+          <div ref={containerRef} style={{ height: "100%", minHeight: "100%" }} />
           <div className="dispatch-hud__float">
             <div className="dispatch-hud__wave" aria-hidden="true">
               {bars.map((height, index) => (
@@ -344,7 +358,11 @@ export function DispatchCenter(props: DispatchCenterProps) {
         </div>
 
         <div className="dispatch-hud__side">
-          <div className="dispatch-hud__panel">
+          <div className="dispatch-hud__tabs" role="tablist" aria-label="ประวัติและประกาศ">
+            <button type="button" role="tab" aria-selected={sheet === "history"} className={sheet === "history" ? "is-active" : undefined} onClick={() => setSheet("history")}>ประวัติ</button>
+            <button type="button" role="tab" aria-selected={sheet === "announce"} className={sheet === "announce" ? "is-active" : undefined} onClick={() => setSheet("announce")}>ประกาศ</button>
+          </div>
+          <div className={`dispatch-hud__panel${sheet === "history" ? "" : " is-hidden"}`}>
             <h3>ประวัติการสื่อสาร</h3>
             <div className="dispatch-hud__list">
               {state.history.length === 0 ? (
@@ -369,7 +387,7 @@ export function DispatchCenter(props: DispatchCenterProps) {
             </div>
           </div>
 
-          <div className="dispatch-hud__panel">
+          <div className={`dispatch-hud__panel${sheet === "announce" ? "" : " is-hidden"}`}>
             <h3>ประกาศ</h3>
             <div className="dispatch-hud__list">
               {state.announcements.length === 0 ? (

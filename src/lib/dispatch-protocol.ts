@@ -68,6 +68,7 @@ export type PublicProfile = {
 export const PROFILE_PHOTO_MAX = 100 * 1024;
 export const PROFILE_KV_PREFIX = "profile:";
 export const PROFILE_PHOTO_PREFIX = "profile-photo:";
+export const PROFILE_INDEX_KEY = "profiles:index";
 
 export function publicProfile(profile: MemberProfile, includePhone: boolean): PublicProfile {
   return {
@@ -121,7 +122,17 @@ export type AnnouncePayload = {
   at: string;
 };
 
-export type DispatchPayload = LocPayload | AnnouncePayload;
+export type ProfileUpdatedPayload = {
+  t: "profile_updated";
+  identity: string;
+  callsign: string;
+  displayName: string;
+  unit: string;
+  photoVersion: number;
+  updatedAt: string;
+};
+
+export type DispatchPayload = LocPayload | AnnouncePayload | ProfileUpdatedPayload;
 
 export function emptyDispatchState(): DispatchState {
   return { positions: {}, history: [], announcements: [] };
@@ -177,6 +188,16 @@ export function parseDispatchPayload(value: unknown): DispatchPayload | null {
       payload.lng = lng;
     }
     return payload;
+  }
+  if (record["t"] === "profile_updated" || record["type"] === "profile_updated") {
+    const identity = typeof record["identity"] === "string" ? record["identity"].trim() : "";
+    if (!identity) return null;
+    const callsign = typeof record["callsign"] === "string" && record["callsign"].trim() ? record["callsign"].trim() : identity;
+    const displayName = typeof record["displayName"] === "string" ? record["displayName"] : "";
+    const unit = typeof record["unit"] === "string" ? record["unit"] : "";
+    const photoVersion = typeof record["photoVersion"] === "number" && Number.isFinite(record["photoVersion"]) ? record["photoVersion"] : 0;
+    const updatedAt = typeof record["updatedAt"] === "string" && record["updatedAt"] ? record["updatedAt"] : new Date().toISOString();
+    return { t: "profile_updated", identity, callsign, displayName, unit, photoVersion, updatedAt };
   }
   return null;
 }

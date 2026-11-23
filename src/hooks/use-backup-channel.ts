@@ -25,6 +25,7 @@ export function useBackupChannel(input: {
   const channelRef = useRef<BackupChannel | null>(null);
   const endedRef = useRef(input.onEnded);
   endedRef.current = input.onEnded;
+  const busyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!input.active || !input.url || !input.room || !input.token) {
@@ -57,6 +58,7 @@ export function useBackupChannel(input: {
       },
       onBusy: (holder) => {
         setBusy(holder);
+        busyRef.current = holder;
         if (holder) {
           notifyLiveReceive(true);
           startReplayClip(holder, 8000);
@@ -65,11 +67,12 @@ export function useBackupChannel(input: {
       onEnded: (identity) => {
         endReplayClip();
         notifyLiveReceive(false);
+        busyRef.current = null;
         endedRef.current(identity);
       },
       onLevels: setLevels,
       onDispatch: handleIncomingDispatch,
-      onRxPcm: (samples, sampleRate) => pushReplayPcm(samples, sampleRate),
+      onRxPcm: (samples, sampleRate) => pushReplayPcm(samples, sampleRate, busyRef.current || undefined),
       onRoster: (list: BackupRosterMember[]) => {
         setMembers(
           list

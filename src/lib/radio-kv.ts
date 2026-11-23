@@ -2,9 +2,16 @@ export const RADIO_STATE_BINDING = "RADIO_STATE";
 
 export type KvGetOptions = "text" | "json" | "arrayBuffer" | "stream" | { type?: "text" | "json" | "arrayBuffer" | "stream" };
 
+export type KvListResult = {
+  keys: { name: string }[];
+  list_complete: boolean;
+  cursor?: string;
+};
+
 export type KvLike = {
   get(key: string, typeOrOptions?: KvGetOptions): Promise<unknown>;
   put(key: string, value: string): Promise<unknown>;
+  list?(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<KvListResult>;
 };
 
 const RADIO_ENV_KEYS = [

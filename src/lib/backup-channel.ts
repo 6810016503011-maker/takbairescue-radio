@@ -143,7 +143,7 @@ export class BackupChannel {
       return;
     }
     if (message.type === "pong") return;
-    if (message.type === "loc" || message.type === "announce") {
+    if (message.type === "loc" || message.type === "announce" || message.type === "profile_updated") {
       this.options.onDispatch?.(message);
       return;
     }

@@ -61,7 +61,7 @@ import {
 } from "@/components/radio/panels";
 import { ProfilePanel } from "@/components/radio/profile-panel";
 import { AnnounceInbox } from "@/components/radio/announce-inbox";
-import { fetchProfiles } from "@/lib/profile-store";
+import { fetchProfiles, setProfileBroadcaster } from "@/lib/profile-store";
 
 type View = "radio" | "channels" | "activity" | "personnel" | "profile" | "settings" | "admin";
 
@@ -400,6 +400,14 @@ export function RadioConsole() {
       radio.sendDispatch(payload);
     },
   };
+
+  useEffect(() => {
+    setProfileBroadcaster((payload) => {
+      radio.sendDispatch(payload);
+      backup.sendControl({ type: "profile_updated", ...payload });
+    });
+    return () => setProfileBroadcaster(null);
+  }, [backup, radio]);
   const pttLocRef = useRef({ held: false, id: "" });
 
   // Every PTT source (screen button, hardware key, Android shell) goes through one gate:
