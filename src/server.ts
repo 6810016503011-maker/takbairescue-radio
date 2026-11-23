@@ -2,8 +2,10 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { resolveEffectiveConfig } from "./lib/radio-auth.server";
 import { applyWorkerEnvBindings } from "./lib/radio-kv";
-import { setRequestPlatformContext } from "./lib/radio-repository";
+import { getRadioRepository, setRequestPlatformContext } from "./lib/radio-repository";
+import { probeLiveKitFromServer } from "./lib/radio-link-status.server";
 import { applySecurityHeaders } from "./lib/security-headers";
 
 type ServerEntry = {
@@ -68,5 +70,16 @@ export default {
         request,
       );
     }
+  },
+  async scheduled(_event: unknown, env: unknown, ctx: { waitUntil: (p: Promise<unknown>) => void }) {
+    applyWorkerEnvBindings(env);
+    setRequestPlatformContext(env);
+    ctx.waitUntil(
+      (async () => {
+        const state = await getRadioRepository().read();
+        const config = resolveEffectiveConfig(state);
+        await probeLiveKitFromServer(config);
+      })().catch((error) => console.error("scheduled livekit probe failed", error)),
+    );
   },
 };

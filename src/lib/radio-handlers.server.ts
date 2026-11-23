@@ -21,9 +21,9 @@ import {
 import { getRadioRepository, radioKvHealth } from "@/lib/radio-repository";
 import { SESSION_TTL_MS } from "@/lib/radio-types";
 import {
+  probeLiveKitFromServer,
   publicLinkView,
   readLinkStatus,
-  reportLiveKitOk,
   reportMinutesQuota,
 } from "@/lib/radio-link-status.server";
 
@@ -45,7 +45,16 @@ export async function handleRadioHealth(request: Request): Promise<Response> {
       const record = asRecord(payload);
       const event = record ? stringField(record, "event") : "";
       if (event === "minutes_quota") await reportMinutesQuota();
-      if (event === "livekit_ok") await reportLiveKitOk();
+      if (event === "probe_livekit") {
+        try {
+          const state = await getRadioRepository().read();
+          const config = resolveEffectiveConfig(state);
+          await probeLiveKitFromServer(config);
+        } catch (error) {
+          console.error("livekit probe failed", error);
+        }
+      }
+      // livekit_ok is no longer accepted from clients — only the server probe may clear the flag.
     }
   }
   let configured = false;
@@ -249,7 +258,7 @@ export async function handleRadioSession(request: Request): Promise<Response> {
 
 export async function handleRadioAdmin(request: Request): Promise<Response> {
   if (request.method !== "POST") return methodNotAllowed("POST");
-  const payload = await readJsonBody(request, 16_384);
+  const payload = await readJsonBody(request, 48_000);
   if (isResponse(payload)) return payload;
   const record = asRecord(payload);
   if (!record) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
@@ -269,6 +278,7 @@ export async function handleRadioAdmin(request: Request): Promise<Response> {
     state,
     repository,
     gateway: roomGatewayFor(config),
+    report: record["report"],
   });
   if (outcome.body["error"] === "unauthorized") {
     const limit = consumeRateLimit(`admin:${clientIp(request)}`, ADMIN_LIMIT, WINDOW_MS);

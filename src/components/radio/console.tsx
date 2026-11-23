@@ -16,7 +16,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { backupStatusLabel, useBackupChannel } from "@/hooks/use-backup-channel";
-import { chooseTransport } from "@/lib/transport-manager"
+import { chooseTransport, TRANSPORT_STABLE_MS } from "@/lib/transport-manager";
 import { userFacingStatusMessage } from "@/lib/radio-link-errors";
 import { useLiveKitRadio } from "@/hooks/use-livekit-radio";
 import { useAudioLevels } from "@/hooks/use-audio-levels";
@@ -99,7 +99,11 @@ export function RadioConsole() {
   const [kickedNotice, setKickedNotice] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [backupUrl, setBackupUrl] = useState<string | null>(null);
-  const [minutesQuota, setMinutesQuota] = useState(false);
+  const [minutesQuota, setMinutesQuota] = useState(() => {
+    if (typeof localStorage === "undefined") return false;
+    const until = Number(localStorage.getItem("rescue-radio-quota-until") ?? 0);
+    return Number.isFinite(until) && until > Date.now();
+  });
   const [zelloUrl, setZelloUrl] = useState<string | null>(null);
   const [room, setRoom] = useState<string | null>(null);
   const [channel, setChannel] = useState<RadioChannel>("main");
@@ -131,12 +135,29 @@ export function RadioConsole() {
   });
   radioCallsign.current = radio.callsign;
 
+  const livekitConnected = radio.connection === "connected";
+  const [livekitStable, setLivekitStable] = useState(false);
+  const lastFailoverAt = useRef(0);
+  const wasBackup = useRef(false);
+  useEffect(() => {
+    if (!livekitConnected) {
+      setLivekitStable(false);
+      return;
+    }
+    const id = window.setTimeout(() => setLivekitStable(true), TRANSPORT_STABLE_MS);
+    return () => window.clearTimeout(id);
+  }, [livekitConnected]);
   const transport = chooseTransport({
     channel,
-    powered: radio.powered,
-    livekitConnected: radio.connection === "connected",
+    powered: radio.powered || Boolean(radio.sessionToken),
+    livekitConnected,
     backupAvailable: Boolean(backupUrl && radio.sessionToken),
+    preferBackup: minutesQuota,
+    livekitStable,
+    lastFailoverAt: lastFailoverAt.current,
   });
+  if (transport.useBackup && !wasBackup.current) lastFailoverAt.current = Date.now();
+  wasBackup.current = transport.useBackup;
   const backup = useBackupChannel({
     active: transport.useBackup,
     url: backupUrl,
@@ -170,36 +191,51 @@ export function RadioConsole() {
 
   useEffect(() => {
     let cancelled = false;
-    void fetch("/api/radio-setup", { headers: { accept: "application/json" } })
-      .then((response) => response.json())
-      .then(
-        (body: {
-          configured?: boolean;
-          backupUrl?: unknown;
-          zelloUrl?: unknown;
-          room?: unknown;
-          minutesQuota?: unknown;
-          preferBackup?: unknown;
-        }) => {
-          if (cancelled) return;
-          if (body.configured === false) setNeedsSetup(true);
-          const nextBackup = typeof body.backupUrl === "string" ? body.backupUrl : null;
-          const nextZello = typeof body.zelloUrl === "string" ? body.zelloUrl : null;
-          setBackupUrl(nextBackup);
-          setZelloUrl(nextZello);
-          setRoom(typeof body.room === "string" ? body.room : null);
-          setMinutesQuota(body.minutesQuota === true || body.preferBackup === true);
-          const warmup = nextZello || (nextBackup ? nextBackup.replace(/^wss:/, "https:").replace(/^ws:/, "http:") : null);
-          if (warmup) {
-            void fetch(warmup.replace(/\/$/, "") + "/health", { headers: { accept: "application/json" } }).catch(
-              () => undefined,
-            );
-          }
-        },
-      )
-      .catch(() => undefined);
+    const applySetup = (body: {
+      configured?: boolean;
+      backupUrl?: unknown;
+      zelloUrl?: unknown;
+      room?: unknown;
+      minutesQuota?: unknown;
+      preferBackup?: unknown;
+      quotaUntil?: unknown;
+    }, warmupHealth: boolean) => {
+      if (cancelled) return;
+      if (body.configured === false) setNeedsSetup(true);
+      const nextBackup = typeof body.backupUrl === "string" ? body.backupUrl : null;
+      const nextZello = typeof body.zelloUrl === "string" ? body.zelloUrl : null;
+      setBackupUrl(nextBackup);
+      setZelloUrl(nextZello);
+      setRoom(typeof body.room === "string" ? body.room : null);
+      const prefer = body.minutesQuota === true || body.preferBackup === true;
+      setMinutesQuota(prefer);
+      if (typeof localStorage !== "undefined") {
+        if (prefer) {
+          const until = typeof body.quotaUntil === "number" && body.quotaUntil > Date.now() ? body.quotaUntil : Date.now() + 30 * 24 * 60 * 60 * 1000;
+          localStorage.setItem("rescue-radio-quota-until", String(until));
+        } else {
+          localStorage.removeItem("rescue-radio-quota-until");
+        }
+      }
+      if (warmupHealth) {
+        const warmup = nextZello || (nextBackup ? nextBackup.replace(/^wss:/, "https:").replace(/^ws:/, "http:") : null);
+        if (warmup) {
+          void fetch(warmup.replace(/\/$/, "") + "/health", { headers: { accept: "application/json" } }).catch(
+            () => undefined,
+          );
+        }
+      }
+    };
+    const load = (warmupHealth: boolean) =>
+      fetch("/api/radio-setup", { headers: { accept: "application/json" } })
+        .then((response) => response.json())
+        .then((body) => applySetup(body, warmupHealth))
+        .catch(() => undefined);
+    void load(true);
+    const id = window.setInterval(() => void load(false), 60_000);
     return () => {
       cancelled = true;
+      window.clearInterval(id);
     };
   }, []);
 
