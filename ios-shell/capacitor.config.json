@@ -1,0 +1,9 @@
+{
+  "appId": "th.takbairescue.radio",
+  "appName": "TAKBAIRESCUE",
+  "webDir": "www",
+  "server": {
+    "url": "https://takbairescue-radio.takbairescue.workers.dev",
+    "cleartext": false
+  }
+}
