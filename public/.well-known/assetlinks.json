@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "org.rescue.radio",
+      "sha256_cert_fingerprints": [
+        "AE:44:CA:85:8A:63:5C:CE:7F:A9:A7:BB:D7:55:67:73:FA:34:4A:F0:88:D2:D0:20:C2:AD:DE:60:99:69:7C:CF"
+      ]
+    }
+  }
+]

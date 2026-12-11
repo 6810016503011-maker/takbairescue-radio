@@ -1,0 +1,297 @@
+import { RoomServiceClient, TokenVerifier, TrackSource } from "livekit-server-sdk";
+
+import { normalizeCallsign } from "@/lib/radio-access";
+import { secretMatches, type EffectiveRadioConfig } from "@/lib/radio-auth.server";
+import { listProblemReports, storeProblemReport } from "@/lib/radio-diag.server";
+import type { RadioRepository } from "@/lib/radio-repository";
+import { hashSecret, verifySecret } from "@/lib/secret-hash";
+import { decideServerFloor } from "@/lib/floor-control";
+import {
+  BAN_LIST_LIMIT,
+  HISTORY_LIMIT,
+  type RadioRole,
+  type RadioState,
+  type TalkPhase,
+} from "@/lib/radio-types";
+
+export type RoomMember = { identity: string; speaking: boolean };
+
+export type RoomGateway = {
+  list(room: string): Promise<RoomMember[]>;
+  remove(room: string, identity: string): Promise<"removed" | "missing" | "unavailable">;
+};
+
+let gatewayOverride: RoomGateway | null = null;
+
+export function setRoomGatewayForTests(gateway: RoomGateway | null): void {
+  gatewayOverride = gateway;
+}
+
+export function roomGatewayFor(config: EffectiveRadioConfig): RoomGateway {
+  if (gatewayOverride) return gatewayOverride;
+  return liveKitGateway(config);
+}
+
+export type AdminError =
+  | "unauthorized"
+  | "invalid_callsign"
+  | "not_in_room"
+  | "ban_list_full"
+  | "not_configured"
+  | "invalid_request"
+  | "unavailable"
+  | "busy";
+
+export async function authorizeAdmin(input: {
+  pin: string;
+  token: string;
+  config: EffectiveRadioConfig;
+}): Promise<boolean> {
+  if (input.token && (await tokenIsAdmin(input.config, input.token))) return true;
+  return secretMatches(input.pin, input.config.adminPin);
+}
+
+async function tokenIsAdmin(config: EffectiveRadioConfig, token: string): Promise<boolean> {
+  if (!config.apiKey || !config.apiSecret) return false;
+  try {
+    const claims = await new TokenVerifier(config.apiKey, config.apiSecret).verify(token);
+    const attributes = claims.attributes ?? {};
+    return attributes["radioAdmin"] === "1";
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyParticipantToken(
+  config: EffectiveRadioConfig,
+  token: string,
+): Promise<{ identity: string; role: RadioRole; admin: boolean } | null> {
+  if (!config.apiKey || !config.apiSecret || !token) return null;
+  try {
+    const claims = await new TokenVerifier(config.apiKey, config.apiSecret).verify(token);
+    const identity = claims.sub ?? "";
+    if (!identity) return null;
+    const role = claims.attributes?.["radioRole"] === "priority" ? "priority" : "regular";
+    const admin = claims.attributes?.["radioAdmin"] === "1";
+    return { identity, role, admin };
+  } catch {
+    return null;
+  }
+}
+
+export async function runAdminAction(input: {
+  action: string;
+  pin: string;
+  token: string;
+  callsign: string;
+  personalCode: string;
+  enabled: boolean | null;
+  phase: string;
+  config: EffectiveRadioConfig;
+  state: RadioState;
+  repository: RadioRepository;
+  gateway: RoomGateway;
+  report?: unknown;
+}): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!input.config.configured && input.action !== "list") {
+    if (!input.config.livekitUrl) return fail(503, "not_configured");
+  }
+  if (input.action === "speak") return recordSpeech(input);
+  if (input.action === "floor") return takeFloor(input);
+
+  const allowed = await authorizeAdmin({
+    pin: input.pin,
+    token: input.token,
+    config: input.config,
+  });
+  if (!allowed) return fail(401, "unauthorized");
+
+  switch (input.action) {
+    case "ban":
+    case "unban":
+    case "list":
+      return updateBan(input);
+    case "kick":
+      return kick(input);
+    case "roster":
+      return roster(input);
+    case "history":
+      return { status: 200, body: { ok: true, history: input.state.history } };
+    case "set-code":
+    case "revoke-code":
+    case "list-codes":
+    case "share-code":
+      return personalCodes(input);
+    case "submit-report": {
+      const saved = await storeProblemReport(input.report);
+      return { status: 200, body: { ok: true, id: saved.id, kept: saved.kept } };
+    }
+    case "list-reports":
+      return { status: 200, body: { ok: true, reports: await listProblemReports() } };
+    default:
+      return fail(400, "invalid_request");
+  }
+}
+
+async function recordSpeech(input: Parameters<typeof runAdminAction>[0]) {
+  const participant = await verifyParticipantToken(input.config, input.token);
+  const callsign = normalizeCallsign(input.callsign);
+  if (!participant || !callsign || participant.identity !== callsign)
+    return fail(401, "unauthorized");
+  const phase: TalkPhase | null =
+    input.phase === "start" || input.phase === "end" ? input.phase : null;
+  if (!phase) return fail(400, "invalid_request");
+  const history = await input.repository.update((draft) => {
+    draft.history.push({ at: new Date().toISOString(), callsign, phase });
+    if (draft.history.length > HISTORY_LIMIT) {
+      draft.history.splice(0, draft.history.length - HISTORY_LIMIT);
+    }
+    return draft.history;
+  });
+  return { status: 200, body: { ok: true, history } };
+}
+
+async function takeFloor(input: Parameters<typeof runAdminAction>[0]) {
+  const participant = await verifyParticipantToken(input.config, input.token);
+  const callsign = normalizeCallsign(input.callsign) ?? participant?.identity ?? "";
+  if (!participant || participant.identity !== callsign) return fail(401, "unauthorized");
+  const decision = decideServerFloor({
+    identity: participant.identity,
+    role: participant.role,
+    current: input.state.floor,
+    now: Date.now(),
+  });
+  if (!decision.ok)
+    return { status: 409, body: { ok: false, error: "busy", holder: decision.holder } };
+  await input.repository.update((draft) => {
+    draft.floor = { identity: participant.identity, role: participant.role, at: Date.now() };
+  });
+  return { status: 200, body: { ok: true, holder: participant.identity } };
+}
+
+async function updateBan(input: Parameters<typeof runAdminAction>[0]) {
+  if (input.action === "list") {
+    const banned = await input.repository.read();
+    return { status: 200, body: { ok: true, banned: banned.banned } };
+  }
+  const callsign = normalizeCallsign(input.callsign);
+  if (!callsign) return fail(400, "invalid_callsign");
+  const banned = await input.repository.update((draft) => {
+    if (input.action === "ban") {
+      if (!draft.banned.includes(callsign)) {
+        if (draft.banned.length >= BAN_LIST_LIMIT) return draft.banned;
+        draft.banned.push(callsign);
+      }
+    } else {
+      draft.banned = draft.banned.filter((name) => name !== callsign);
+    }
+    return draft.banned;
+  });
+  if (input.action === "ban" && !banned.includes(callsign)) return fail(409, "ban_list_full");
+  return { status: 200, body: { ok: true, banned } };
+}
+
+async function kick(input: Parameters<typeof runAdminAction>[0]) {
+  const callsign = normalizeCallsign(input.callsign);
+  if (!callsign) return fail(400, "invalid_callsign");
+  const result = await input.gateway.remove(input.config.room, callsign);
+  if (result === "missing") return fail(404, "not_in_room");
+  if (result === "unavailable") return fail(503, "unavailable");
+  return { status: 200, body: { ok: true } };
+}
+
+async function roster(input: Parameters<typeof runAdminAction>[0]) {
+  try {
+    const members = await input.gateway.list(input.config.room);
+    return { status: 200, body: { ok: true, roster: members } };
+  } catch {
+    return fail(503, "unavailable");
+  }
+}
+
+async function personalCodes(input: Parameters<typeof runAdminAction>[0]) {
+  if (input.action === "list-codes") {
+    const state = await input.repository.read();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        callsigns: Object.keys(state.personal).sort((a, b) => a.localeCompare(b)),
+        sharedCodeEnabled: state.sharedCodeEnabled,
+      },
+    };
+  }
+  if (input.action === "share-code") {
+    const enabled = input.enabled !== false;
+    await input.repository.update((draft) => {
+      draft.sharedCodeEnabled = enabled;
+    });
+    return { status: 200, body: { ok: true, sharedCodeEnabled: enabled } };
+  }
+  const callsign = normalizeCallsign(input.callsign);
+  if (!callsign) return fail(400, "invalid_callsign");
+  if (input.action === "revoke-code") {
+    const callsigns = await input.repository.update((draft) => {
+      delete draft.personal[callsign];
+      return Object.keys(draft.personal);
+    });
+    return { status: 200, body: { ok: true, callsigns } };
+  }
+  if (input.personalCode.length < MIN_TEAM_CODE_LENGTH_SAFE) return fail(400, "invalid_request");
+  const callsigns = await input.repository.update((draft) => {
+    draft.personal[callsign] = hashSecret(input.personalCode);
+    return Object.keys(draft.personal);
+  });
+  return { status: 200, body: { ok: true, callsigns } };
+}
+
+const MIN_TEAM_CODE_LENGTH_SAFE = 4;
+
+function fail(status: number, error: AdminError) {
+  return { status, body: { ok: false, error } };
+}
+
+function liveKitGateway(config: EffectiveRadioConfig): RoomGateway {
+  const client = new RoomServiceClient(
+    toHttpUrl(config.livekitUrl),
+    config.apiKey,
+    config.apiSecret,
+  );
+  return {
+    async list(room) {
+      const people = await client.listParticipants(room);
+      return people
+        .map((person) => ({
+          identity: person.identity,
+          speaking: (person.tracks ?? []).some(
+            (track) => track.source === TrackSource.MICROPHONE && !track.muted,
+          ),
+        }))
+        .sort((left, right) => left.identity.localeCompare(right.identity));
+    },
+    async remove(room, identity) {
+      try {
+        const people = await client.listParticipants(room);
+        if (!people.some((person) => person.identity === identity)) return "missing";
+        await client.removeParticipant(room, identity);
+        return "removed";
+      } catch {
+        return "unavailable";
+      }
+    },
+  };
+}
+
+function toHttpUrl(livekitUrl: string): string {
+  const url = new URL(livekitUrl);
+  url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+  return url.toString().replace(/\/$/, "");
+}
+
+export function personalCodeMatches(
+  code: string,
+  secret: { hash: string; salt: string } | undefined,
+): boolean {
+  if (!secret) return false;
+  return verifySecret(code, secret.hash, secret.salt);
+}

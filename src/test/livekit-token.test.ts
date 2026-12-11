@@ -31,8 +31,9 @@ describe("livekit participant token", () => {
     expect(claims.video?.roomJoin).toBe(true);
     expect(claims.video?.canPublish).toBe(true);
     expect(claims.video?.canSubscribe).toBe(true);
-    expect(claims.video?.canPublishData).toBe(false);
+    expect(claims.video?.canPublishData).toBe(true);
     expect(claims.video?.canPublishSources).toEqual(["microphone"]);
+    expect(claims.attributes).toMatchObject({ radioRole: "regular", radioAdmin: "0" });
   });
 
   it("refuses a token when the access code is wrong or the server is not configured", async () => {

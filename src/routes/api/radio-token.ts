@@ -1,24 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-function methodNotAllowed(): Response {
-  return new Response(JSON.stringify({ ok: false, error: "method_not_allowed" }), {
-    status: 405,
-    headers: {
-      allow: "POST",
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    },
-  });
-}
+import { handleRadioToken, rejectMethod } from "@/lib/radio-handlers.server";
 
 export const Route = createFileRoute("/api/radio-token")({
   server: {
     handlers: {
-      POST: async ({ request }) => {
-        const { handleRadioTokenRequest } = await import("@/lib/livekit-token.server");
-        return handleRadioTokenRequest(request);
-      },
-      GET: () => methodNotAllowed(),
+      POST: ({ request }) => handleRadioToken(request),
+      GET: () => rejectMethod("POST"),
+      PUT: () => rejectMethod("POST"),
+      PATCH: () => rejectMethod("POST"),
+      DELETE: () => rejectMethod("POST"),
     },
   },
 });

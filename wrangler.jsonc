@@ -1,0 +1,47 @@
+// Test radio console on Cloudflare Workers + static assets.
+// Secrets are set with `wrangler secret put`, not committed here.
+// Default `vite build` stays on the Netlify plugin; use RADIO_HOST=cloudflare for this target.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "takbairescue-radio-test",
+  "account_id": "9eef56179f2a0ad1be2719a26400e086",
+  "main": "./src/server.ts",
+  "compatibility_date": "2026-11-17",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "triggers": {
+    "crons": ["*/10 * * * *"]
+  },
+  "observability": {
+    "enabled": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "RADIO_ROOM",
+        "class_name": "RadioRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-radio-room",
+      "new_sqlite_classes": ["RadioRoom"]
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "RADIO_STATE",
+      "id": "38cca45fedaa457ca26e57a186fe3dc3"
+    }
+  ],
+  "vars": {
+    "LIVEKIT_URL": "wss://radio-wce0ada4.livekit.cloud",
+    "LIVEKIT_API_KEY": "APIL3ZqxhtJatZP",
+    "LIVEKIT_ROOM": "rescue-takbai-test",
+    "ZELLO_BRIDGE_URL": "https://takbai-zello-bridge-test.onrender.com",
+    "BACKUP_WS_URL": "wss://rescue-radio-backup.bvjcjhhffhgvc.workers.dev"
+  }
+}

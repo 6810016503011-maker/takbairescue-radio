@@ -2,6 +2,13 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { resolveEffectiveConfig } from "./lib/radio-auth.server";
+import { applyWorkerEnvBindings } from "./lib/radio-kv";
+import { getRadioRepository, setRequestPlatformContext } from "./lib/radio-repository";
+import { probeLiveKitFromServer } from "./lib/radio-link-status.server";
+import { applySecurityHeaders } from "./lib/security-headers";
+import { isAppDownloadPath, serveAppDownload } from "./lib/app-download";
+import { RadioRoom } from "./lib/radio-room.do";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -47,18 +54,43 @@ function isH3SwallowedErrorBody(body: string): boolean {
 // Hosting compresses every response at the edge. Never compress a body (gzip, brotli,
 // CompressionStream) or set content-encoding here or in a server route: the body gets encoded
 // twice and renders garbled.
+export { RadioRoom };
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    // Android APK download (/app/TAKBAIRESCUEPOC*.apk) from KV chunks; never touches the radio app.
+    if (isAppDownloadPath(new URL(request.url).pathname)) {
+      const waitUntil = (
+        ctx as { waitUntil?: (p: Promise<unknown>) => void } | null
+      )?.waitUntil?.bind(ctx);
+      return serveAppDownload(request, env, waitUntil);
+    }
+    applyWorkerEnvBindings(env);
+    setRequestPlatformContext(env ?? ctx);
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      return applySecurityHeaders(await normalizeCatastrophicSsrResponse(response), request);
     } catch (error) {
       console.error(error);
-      return new Response(renderErrorPage(), {
-        status: 500,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
+      return applySecurityHeaders(
+        new Response(renderErrorPage(), {
+          status: 500,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+        request,
+      );
     }
+  },
+  async scheduled(_event: unknown, env: unknown, ctx: { waitUntil: (p: Promise<unknown>) => void }) {
+    applyWorkerEnvBindings(env);
+    setRequestPlatformContext(env);
+    ctx.waitUntil(
+      (async () => {
+        const state = await getRadioRepository().read();
+        const config = resolveEffectiveConfig(state);
+        await probeLiveKitFromServer(config);
+      })().catch((error) => console.error("scheduled livekit probe failed", error)),
+    );
   },
 };
