@@ -35,6 +35,12 @@ jobs:
 
       - name: Sync Capacitor
         run: npx cap sync ios
+        
+      - name: Add iOS microphone permission
+        working-directory: ios-shell
+        run: |
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'TAKBAIRESCUE ต้องการใช้ไมโครโฟนสำหรับการสื่อสารผ่านวิทยุ PTT'" ios/App/App/Info.plist
+
 
       - name: Build iOS
         run: |
