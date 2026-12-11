@@ -36,6 +36,17 @@ jobs:
         working-directory: ios-shell
         run: npx cap sync ios
 
+      - name: Configure iOS permissions
+        working-directory: ios-shell
+        run: |
+          PLIST="ios/App/App/Info.plist"
+
+          /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription TAKBAIRESCUE ต้องการใช้ไมโครโฟนสำหรับการสื่อสารผ่านวิทยุ PTT" "$PLIST" 2>/dev/null || \
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string TAKBAIRESCUE ต้องการใช้ไมโครโฟนสำหรับการสื่อสารผ่านวิทยุ PTT" "$PLIST"
+
+          /usr/libexec/PlistBuddy -c "Set :NSLocationWhenInUseUsageDescription TAKBAIRESCUE ต้องการใช้ตำแหน่งเพื่อแสดงตำแหน่งอาสาสมัครบนแผนที่" "$PLIST" 2>/dev/null || \
+          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string TAKBAIRESCUE ต้องการใช้ตำแหน่งเพื่อแสดงตำแหน่งอาสาสมัครบนแผนที่" "$PLIST"
+
       - name: Build iOS
         working-directory: ios-shell
         run: |
