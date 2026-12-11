@@ -7,7 +7,7 @@ on:
       source_branch:
         description: Branch containing the iOS app files
         required: true
-        default: capacitor-ios-work
+        default: apacitor-ios-work
 
 jobs:
   build-ios:
