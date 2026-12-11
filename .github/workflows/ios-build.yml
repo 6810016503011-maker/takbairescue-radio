@@ -1,0 +1,64 @@
+
+name: TAKBAIRESCUE iOS Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: Branch containing the iOS app files
+        required: true
+        default: capacitor-ios-work
+
+jobs:
+  build-ios:
+    runs-on: xcode-27
+
+    steps:
+      - name: Checkout iOS source branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_branch }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        working-directory: ios-shell
+        run: npm install
+
+      - name: Create iOS project
+        working-directory: ios-shell
+        run: npx cap add ios --packagemanager SPM
+
+      - name: Sync Capacitor
+        working-directory: ios-shell
+        run: npx cap sync ios
+
+      - name: Build iOS
+        working-directory: ios-shell
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: ios-shell
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -r TAKBAIRESCUE-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TAKBAIRESCUE-iOS-unsigned
+          path: ios-shell/TAKBAIRESCUE-unsigned.ipa
+          if-no-files-found: error
