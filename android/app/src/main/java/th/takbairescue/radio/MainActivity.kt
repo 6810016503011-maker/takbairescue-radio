@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         RadioController.onAppOpened()
+        FloatingPttController.onAppResume(this)
     }
 
     override fun onResume() {
@@ -123,6 +124,11 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         RadioController.uiVisible = false
         super.onPause()
+    }
+
+    override fun onStop() {
+        FloatingPttController.onAppBackground(this)
+        super.onStop()
     }
 
     /** Learned hardware PTT keys (HID / OTG / side keys sent as KeyEvents) while the app is on screen. */

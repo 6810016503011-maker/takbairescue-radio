@@ -859,6 +859,10 @@ export function RadioConsole() {
           pinnedId={chat.pinnedId}
           live={chat.live}
           error={chat.error}
+          members={chat.members}
+          aiMuted={chat.aiMuted}
+          aiThinking={chat.aiThinking}
+          aiRequestId={chat.aiRequestId}
           onClose={() => setChatOpen(false)}
           onRefresh={chat.refresh}
         />

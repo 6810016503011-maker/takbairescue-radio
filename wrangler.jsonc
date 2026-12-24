@@ -37,6 +37,9 @@
       "id": "38cca45fedaa457ca26e57a186fe3dc3"
     }
   ],
+  "ai": {
+    "binding": "AI"
+  },
   "vars": {
     "LIVEKIT_URL": "wss://radio-wce0ada4.livekit.cloud",
     "LIVEKIT_API_KEY": "APIL3ZqxhtJatZP",

@@ -24,6 +24,9 @@ import {
 import { radioRoomBinding, relayChatEvent } from "@/lib/radio-chat-relay.server";
 import { sendChatPushes } from "@/lib/fcm-push.server";
 import { listFcmTokens, tokensForChat } from "@/lib/fcm-tokens.server";
+import { extractMentions, resolveMemberMentions } from "@/lib/chat-mentions";
+import { collectKnownMembers } from "@/lib/radio-admin.server";
+import { groupAiPublicState, maybeReplyToGroupAi, setGroupAiMuted, stopGroupAi } from "@/lib/ai-group.server";
 import {
   deleteKvKey,
   getRadioRepository,
@@ -100,6 +103,9 @@ async function getChat(request: Request): Promise<Response> {
     Number.isFinite(since) && since > 0
       ? history.messages.filter((item) => item.at > since)
       : history.messages;
+  const state = await getRadioRepository().read();
+  const members = (await collectKnownMembers(state)).map((item) => item.callsign);
+  const ai = await groupAiPublicState();
   return jsonResponse(
     {
       ok: true,
@@ -108,6 +114,10 @@ async function getChat(request: Request): Promise<Response> {
       admin: auth.admin,
       pinnedId: history.pinnedId,
       messages,
+      members,
+      aiMuted: ai.muted,
+      aiThinking: ai.thinking,
+      aiRequestId: ai.requestId,
     },
     200,
   );
@@ -126,6 +136,18 @@ async function postChat(request: Request): Promise<Response> {
   if (action === "pin" || action === "unpin" || action === "delete" || action === "clear") {
     return adminChatAction(action, record, token, auth);
   }
+  if (action === "stop-ai") {
+    await stopGroupAi(stringField(record, "requestId") || null);
+    return jsonResponse({ ok: true, ...(await groupAiPublicState()) }, 200);
+  }
+  if (action === "mute-ai" || action === "unmute-ai") {
+    const allowed =
+      auth.admin ||
+      (await authorizeAdmin({ pin: stringField(record, "pin"), token, config: auth.config }));
+    if (!allowed) return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+    await setGroupAiMuted(action === "mute-ai");
+    return jsonResponse({ ok: true, ...(await groupAiPublicState()) }, 200);
+  }
   if (action !== "send") return jsonResponse({ ok: false, error: "invalid_request" }, 400);
 
   const limit = consumeRateLimit(`chat:${auth.identity}:${clientIp(request)}`, POST_LIMIT, WINDOW_MS);
@@ -141,7 +163,29 @@ async function postChat(request: Request): Promise<Response> {
   const history = await appendMessage(built.message);
   await relayChatEvent({ event: "message", room: auth.room, message: built.message, pinnedId: history.pinnedId });
   void notifyChat(built.message, auth.identity);
+  maybeReplyToGroupAi(built.message, auth.room);
   return jsonResponse({ ok: true, message: built.message, pinnedId: history.pinnedId }, 200);
+}
+
+export async function readChatHistory() {
+  return loadHistory();
+}
+
+export async function publishChatMessage(message: ChatMessage, room: string) {
+  const history = await appendMessage(message);
+  await relayChatEvent({ event: "message", room, message, pinnedId: history.pinnedId });
+  void notifyChat(message, message.from);
+  return history;
+}
+
+export async function clearGroupChat(room: string) {
+  const previous = await loadHistory();
+  await saveHistory(emptyChatHistory());
+  await writeKvJson(CHAT_PIN_KEY, { pinnedId: null });
+  for (const message of previous.messages) {
+    if (message.photoId) await deletePhoto(message.photoId);
+  }
+  await relayChatEvent({ event: "clear", room, pinnedId: null });
 }
 
 async function postChatPhoto(request: Request): Promise<Response> {
@@ -354,14 +398,31 @@ async function deletePhoto(photoId: string): Promise<void> {
 
 async function notifyChat(message: ChatMessage, sender: string): Promise<void> {
   try {
-    const tokens = tokensForChat(await listFcmTokens(), sender);
-    if (tokens.length === 0) return;
+    const records = await listFcmTokens();
+    const tokens = tokensForChat(records, sender);
+    const preview = chatPreview(message);
+    if (tokens.length > 0) {
+      await sendChatPushes({
+        tokens,
+        id: message.id,
+        from: message.from,
+        kind: message.kind,
+        preview,
+        ts: message.at,
+      });
+    }
+    const mentioned = resolveMemberMentions(
+      extractMentions(message.text ?? message.note ?? ""),
+      records.map((item) => item.callsign),
+    );
+    const mentionTokens = tokensForChat(records, sender).filter((item) => mentioned.includes(item.callsign));
+    if (mentionTokens.length === 0) return;
     await sendChatPushes({
-      tokens,
-      id: message.id,
+      tokens: mentionTokens,
+      id: `${message.id}-mention`,
       from: message.from,
       kind: message.kind,
-      preview: chatPreview(message),
+      preview: `กล่าวถึงคุณ: ${preview}`.slice(0, 180),
       ts: message.at,
     });
   } catch (error) {

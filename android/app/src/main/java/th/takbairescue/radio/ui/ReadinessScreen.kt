@@ -27,6 +27,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
 import th.takbairescue.radio.MainActivity
+import th.takbairescue.radio.overlay.FloatingPttController
 import th.takbairescue.radio.ptt.PttAccessibilityService
 
 data class BrandGuide(val brand: String, val steps: List<String>, val intents: List<ComponentName>)
@@ -100,7 +101,12 @@ fun ReadinessScreen(activity: MainActivity, done: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) tick++ }
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                FloatingPttController.onAppResume(ctx)
+                tick++
+            }
+        }
         owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
     }
     val checks = remember(tick) { readiness(ctx) }
@@ -123,6 +129,9 @@ fun ReadinessScreen(activity: MainActivity, done: () -> Unit) {
         if (Build.VERSION.SDK_INT >= 28) CheckRow("ไม่ถูกจำกัดการทำงานเบื้องหลัง", "ถ้าขึ้นว่าไม่ผ่าน ให้เปิดหน้าแอปแล้วเลือกแบตเตอรี่ \"ไม่จำกัด\"", !checks.backgroundRestricted) { openAppDetails(ctx) }
         CheckRow("ปุ่ม PTT ตอนจอดับ (ไม่บังคับ)", "เฉพาะคีย์บอร์ด/จอย/USB · บริการช่วยการเข้าถึง", checks.accessibility, optional = true) {
             ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        CheckRow("ปุ่มลอย (แสดงทับแอปอื่น)", "ใช้คุยวิทยุตอนออกจากแอป · กดตั้งค่าแล้วเปิดสิทธิ์ให้ TAKBAIRESCUEPOC", checks.overlay) {
+            runCatching { ctx.startActivity(FloatingPttController.permissionIntent(ctx)) }
         }
         Spacer(Modifier.height(10.dp))
         Text("คู่มือตามยี่ห้อ (เครื่องนี้: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE})", fontWeight = FontWeight.Bold)
@@ -160,7 +169,8 @@ private fun CheckRow(title: String, sub: String, ok: Boolean, optional: Boolean 
 }
 
 data class Readiness(val mic: Boolean, val notifications: Boolean, val bluetooth: Boolean, val battery: Boolean,
-                     val backgroundRestricted: Boolean, val accessibility: Boolean, val location: Boolean)
+                     val backgroundRestricted: Boolean, val accessibility: Boolean, val location: Boolean,
+                     val overlay: Boolean)
 
 fun readiness(ctx: Context): Readiness {
     fun granted(p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
@@ -174,6 +184,7 @@ fun readiness(ctx: Context): Readiness {
         backgroundRestricted = Build.VERSION.SDK_INT >= 28 && am.isBackgroundRestricted,
         accessibility = PttAccessibilityService.enabled,
         location = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION),
+        overlay = FloatingPttController.canDrawOverlays(ctx),
     )
 }
 

@@ -14,6 +14,7 @@ import { Route as SetupRouteImport } from './routes/setup'
 import { Route as ApiBackupTicketRouteImport } from './routes/api/backup-ticket'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiRadioAdminRouteImport } from './routes/api/radio-admin'
+import { Route as ApiRadioAiRouteImport } from './routes/api/radio-ai'
 import { Route as ApiRadioChatRouteImport } from './routes/api/radio-chat'
 import { Route as ApiRadioChatPhotoRouteImport } from './routes/api/radio-chat-photo'
 import { Route as ApiRadioDispatchRouteImport } from './routes/api/radio-dispatch'
@@ -46,6 +47,11 @@ const ApiHealthRoute = ApiHealthRouteImport.update({
 const ApiRadioAdminRoute = ApiRadioAdminRouteImport.update({
   id: '/api/radio-admin',
   path: '/api/radio-admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiRadioAiRoute = ApiRadioAiRouteImport.update({
+  id: '/api/radio-ai',
+  path: '/api/radio-ai',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiRadioChatRoute = ApiRadioChatRouteImport.update({
@@ -95,6 +101,7 @@ export interface FileRoutesByFullPath {
   '/api/backup-ticket': typeof ApiBackupTicketRoute
   '/api/health': typeof ApiHealthRoute
   '/api/radio-admin': typeof ApiRadioAdminRoute
+  '/api/radio-ai': typeof ApiRadioAiRoute
   '/api/radio-chat': typeof ApiRadioChatRoute
   '/api/radio-chat-photo': typeof ApiRadioChatPhotoRoute
   '/api/radio-dispatch': typeof ApiRadioDispatchRoute
@@ -110,6 +117,7 @@ export interface FileRoutesByTo {
   '/api/backup-ticket': typeof ApiBackupTicketRoute
   '/api/health': typeof ApiHealthRoute
   '/api/radio-admin': typeof ApiRadioAdminRoute
+  '/api/radio-ai': typeof ApiRadioAiRoute
   '/api/radio-chat': typeof ApiRadioChatRoute
   '/api/radio-chat-photo': typeof ApiRadioChatPhotoRoute
   '/api/radio-dispatch': typeof ApiRadioDispatchRoute
@@ -126,6 +134,7 @@ export interface FileRoutesById {
   '/api/backup-ticket': typeof ApiBackupTicketRoute
   '/api/health': typeof ApiHealthRoute
   '/api/radio-admin': typeof ApiRadioAdminRoute
+  '/api/radio-ai': typeof ApiRadioAiRoute
   '/api/radio-chat': typeof ApiRadioChatRoute
   '/api/radio-chat-photo': typeof ApiRadioChatPhotoRoute
   '/api/radio-dispatch': typeof ApiRadioDispatchRoute
@@ -143,6 +152,7 @@ export interface FileRouteTypes {
     | '/api/backup-ticket'
     | '/api/health'
     | '/api/radio-admin'
+    | '/api/radio-ai'
     | '/api/radio-chat'
     | '/api/radio-chat-photo'
     | '/api/radio-dispatch'
@@ -158,6 +168,7 @@ export interface FileRouteTypes {
     | '/api/backup-ticket'
     | '/api/health'
     | '/api/radio-admin'
+    | '/api/radio-ai'
     | '/api/radio-chat'
     | '/api/radio-chat-photo'
     | '/api/radio-dispatch'
@@ -173,6 +184,7 @@ export interface FileRouteTypes {
     | '/api/backup-ticket'
     | '/api/health'
     | '/api/radio-admin'
+    | '/api/radio-ai'
     | '/api/radio-chat'
     | '/api/radio-chat-photo'
     | '/api/radio-dispatch'
@@ -189,6 +201,7 @@ export interface RootRouteChildren {
   ApiBackupTicketRoute: typeof ApiBackupTicketRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiRadioAdminRoute: typeof ApiRadioAdminRoute
+  ApiRadioAiRoute: typeof ApiRadioAiRoute
   ApiRadioChatRoute: typeof ApiRadioChatRoute
   ApiRadioChatPhotoRoute: typeof ApiRadioChatPhotoRoute
   ApiRadioDispatchRoute: typeof ApiRadioDispatchRoute
@@ -234,6 +247,13 @@ declare module '@tanstack/react-router' {
       path: '/api/radio-admin'
       fullPath: '/api/radio-admin'
       preLoaderRoute: typeof ApiRadioAdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/radio-ai': {
+      id: '/api/radio-ai'
+      path: '/api/radio-ai'
+      fullPath: '/api/radio-ai'
+      preLoaderRoute: typeof ApiRadioAiRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/radio-chat': {
@@ -301,6 +321,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBackupTicketRoute: ApiBackupTicketRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiRadioAdminRoute: ApiRadioAdminRoute,
+  ApiRadioAiRoute: ApiRadioAiRoute,
   ApiRadioChatRoute: ApiRadioChatRoute,
   ApiRadioChatPhotoRoute: ApiRadioChatPhotoRoute,
   ApiRadioDispatchRoute: ApiRadioDispatchRoute,

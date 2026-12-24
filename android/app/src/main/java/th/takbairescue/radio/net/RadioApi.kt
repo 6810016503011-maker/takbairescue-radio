@@ -179,6 +179,16 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
         } catch (_: Exception) { ApiResult.Err("unavailable") }
     }
 
+    suspend fun ai(action: String, liveKitToken: String, fields: Map<String, Any?> = emptyMap()): ApiResult<JSONObject> {
+        val body = JSONObject().put("action", action).put("token", liveKitToken).put("pin", "")
+        fields.forEach { (k, v) -> body.put(k, v ?: JSONObject.NULL) }
+        return try {
+            val (status, o) = post("/api/radio-ai", body)
+            if (o != null && o.optBoolean("ok")) ApiResult.Ok(o)
+            else ApiResult.Err(o?.optString("error")?.ifEmpty { null } ?: "unavailable", status)
+        } catch (_: Exception) { ApiResult.Err("unavailable") }
+    }
+
     suspend fun admin(action: String, liveKitToken: String, fields: Map<String, Any?> = emptyMap()): ApiResult<JSONObject> {
         val body = JSONObject().put("action", action).put("token", liveKitToken).put("pin", "")
         fields.forEach { (k, v) -> body.put(k, v ?: JSONObject.NULL) }

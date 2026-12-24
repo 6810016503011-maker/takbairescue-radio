@@ -140,7 +140,7 @@ class FloatingPttService : Service() {
             val def = defaultPos(lp.width, lp.height)
             lp.x = def.first; lp.y = def.second
         }
-        clamp(lp)
+        applyShieldAnchor(overlay, lp)
         try {
             wm.addView(overlay, lp)
             view = overlay
@@ -165,23 +165,44 @@ class FloatingPttService : Service() {
     private fun relayout() {
         val v = view ?: return
         val lp = params ?: return
+        val previous = v.currentLayout()
+        val shield = FloatingPttRules.shieldOriginFromWindow(lp.x, lp.y, previous)
         v.measure(
             android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
             android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
         )
-        lp.width = v.measuredWidth
-        lp.height = v.measuredHeight
         val screen = screenSize()
-        v.clusterOnLeft = lp.x + lp.width / 2 > screen.first / 2
+        val shieldCenterX = shield.first + previous.shield.width / 2
+        v.clusterOnLeft = FloatingPttRules.clusterOnLeft(shieldCenterX, screen.first)
         v.measure(
             android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
             android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
         )
         lp.width = v.measuredWidth
         lp.height = v.measuredHeight
-        clamp(lp)
+        val origin = FloatingPttRules.windowOriginForShield(shield.first, shield.second, v.currentLayout())
+        lp.x = origin.first
+        lp.y = origin.second
+        applyShieldAnchor(v, lp)
         runCatching { wm.updateViewLayout(v, lp) }
         v.invalidate()
+    }
+
+    /** Keep the shield at its screen coordinates; only the window origin moves when the menu grows. */
+    private fun applyShieldAnchor(v: FloatingPttOverlayView, lp: WindowManager.LayoutParams) {
+        val layout = v.currentLayout()
+        val screen = screenSize()
+        val insets = insets()
+        val shield = FloatingPttRules.shieldOriginFromWindow(lp.x, lp.y, layout)
+        val clamped = FloatingPttRules.clampShieldPosition(
+            shield.first, shield.second, layout.shield.width.coerceAtLeast(1), layout.shield.height.coerceAtLeast(1),
+            screen.first, screen.second, insets[0], insets[1], insets[2], insets[3],
+        )
+        val origin = FloatingPttRules.windowOriginForShield(clamped.first, clamped.second, layout)
+        lp.x = origin.first
+        lp.y = origin.second
+        lp.width = layout.width
+        lp.height = layout.height
     }
 
     private fun onTouch(event: MotionEvent): Boolean {
@@ -220,7 +241,7 @@ class FloatingPttService : Service() {
                     v.removeCallbacks(holdRunnable)
                     lp.x = startParamX + (event.rawX - downRawX).roundToInt()
                     lp.y = startParamY + (event.rawY - downRawY).roundToInt()
-                    clamp(lp)
+                    applyShieldAnchor(v, lp)
                     runCatching { wm.updateViewLayout(v, lp) }
                 }
                 return true
@@ -300,16 +321,19 @@ class FloatingPttService : Service() {
 
     private fun persistPosition() {
         val lp = params ?: return
-        RadioController.prefs.overlayX = lp.x
-        RadioController.prefs.overlayY = lp.y
+        val v = view ?: return
+        val shield = FloatingPttRules.shieldOriginFromWindow(lp.x, lp.y, v.currentLayout())
+        RadioController.prefs.overlayX = shield.first
+        RadioController.prefs.overlayY = shield.second
     }
 
     private fun applyDefaultPosition() {
         val lp = params ?: return
+        val v = view ?: return
         val def = defaultPos(lp.width, lp.height)
         lp.x = def.first; lp.y = def.second
-        clamp(lp)
-        view?.let { runCatching { wm.updateViewLayout(it, lp) } }
+        applyShieldAnchor(v, lp)
+        runCatching { wm.updateViewLayout(v, lp) }
     }
 
     private fun defaultPos(w: Int, h: Int): Pair<Int, Int> {

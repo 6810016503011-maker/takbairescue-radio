@@ -31,10 +31,10 @@ private val ChatBlue = Color(0xFF2F80FF)
 private val ChatBadge = Color(0xFFFF5A4E)
 
 @Composable
-fun ChatFab(unread: Int, onClick: () -> Unit) {
+fun ChatFab(unread: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val badge = ChatModels.unreadLabel(unread)
     Box(
-        Modifier
+        modifier
             .semantics { contentDescription = if (badge != null) "เปิดแชท มีข้อความใหม่ $badge" else "เปิดแชท" }
             .size(64.dp)
             .clickable(onClick = onClick),

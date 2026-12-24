@@ -29,6 +29,7 @@ const RADIO_ENV_KEYS = [
   "BACKUP_WS_SECRET",
   "ZELLO_BRIDGE_URL",
   "FCM_SERVICE_ACCOUNT_JSON",
+  "GEMINI_API_KEY",
 ] as const;
 
 export function kvNamespaceFromContext(input: unknown): KvLike | null {

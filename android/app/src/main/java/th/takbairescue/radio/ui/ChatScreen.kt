@@ -141,6 +141,11 @@ fun ChatScreen(ui: RadioUiState, activity: MainActivity, onBack: () -> Unit) {
                 Text("แชทกลุ่ม", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = WebForeground)
                 Text("วิทยุยังเปิดฟังอยู่", fontSize = 12.sp, color = WebMutedFg)
             }
+            if (ui.admin) {
+                TextButton({
+                    scope.launch { status = ChatStore.setAiMuted(!chat.aiMuted) }
+                }) { Text(if (chat.aiMuted) "เปิด @AI" else "ปิด @AI", color = WebGold, fontSize = 12.sp) }
+            }
         }
         HorizontalDivider(color = WebBorder)
         chat.pinnedId?.let { pin ->
@@ -167,6 +172,28 @@ fun ChatScreen(ui: RadioUiState, activity: MainActivity, onBack: () -> Unit) {
             }, Modifier.fillMaxWidth()) { Text("ล้างแชท", color = WebRed) }
         }
         (status ?: chat.error)?.let { Text(it, Modifier.padding(horizontal = 12.dp), color = WebRed, fontSize = 13.sp) }
+        if (chat.aiThinking) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("TAKBAIRESCUE AI กำลังตอบ…", Modifier.weight(1f), color = WebMutedFg, fontSize = 13.sp)
+                TextButton({ scope.launch { status = ChatStore.stopAi() } }) { Text("หยุด AI", color = WebRed) }
+            }
+        }
+        val mentionQuery = ChatModels.mentionQuery(text)
+        if (mentionQuery != null) {
+            val choices = (listOf("AI") + chat.members.filter { it != ui.callsign })
+                .filter { it.contains(mentionQuery, ignoreCase = true) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                choices.take(6).forEach { name ->
+                    Text(
+                        "@$name",
+                        Modifier.clip(RoundedCornerShape(50)).background(WebGold.copy(alpha = 0.18f))
+                            .clickable { text = ChatModels.insertMention(text, name) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = WebForeground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ sendGps() }, enabled = !busy) { Icon(Icons.Default.Map, "ส่งพิกัด", tint = WebGold) }
             IconButton({ gallery.launch("image/*") }, enabled = !busy) { Icon(Icons.Default.Photo, "ส่งรูปจากคลัง", tint = WebGold) }
@@ -205,7 +232,8 @@ private fun ChatBubble(item: ChatMessage, ui: RadioUiState, onPreview: (Bitmap) 
         photo = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }
     Column(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(WebCard).padding(12.dp),
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (item.ai) WebGold.copy(alpha = 0.16f) else WebCard).padding(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(item.from, fontWeight = FontWeight.SemiBold, color = WebForeground, fontSize = 13.sp)
@@ -228,7 +256,7 @@ private fun ChatBubble(item: ChatMessage, ui: RadioUiState, onPreview: (Bitmap) 
                     contentScale = ContentScale.Crop,
                 )
             } ?: Text("กำลังโหลดรูปหน้างาน…", color = WebMutedFg, fontSize = 13.sp)
-            else -> Text(item.text.orEmpty(), color = WebForeground, fontSize = 15.sp)
+            else -> Text(highlightMentions(item.text.orEmpty()), color = WebForeground, fontSize = 15.sp)
         }
         if (ui.admin) {
             Row {
@@ -241,6 +269,21 @@ private fun ChatBubble(item: ChatMessage, ui: RadioUiState, onPreview: (Bitmap) 
             }
         }
     }
+}
+
+private fun highlightMentions(text: String): androidx.compose.ui.text.AnnotatedString {
+    val builder = androidx.compose.ui.text.AnnotatedString.Builder()
+    val regex = Regex("""@[^\s@]{1,40}""")
+    var last = 0
+    for (match in regex.findAll(text)) {
+        if (match.range.first > last) builder.append(text.substring(last, match.range.first))
+        builder.pushStyle(androidx.compose.ui.text.SpanStyle(color = WebGold, fontWeight = FontWeight.Bold))
+        builder.append(match.value)
+        builder.pop()
+        last = match.range.last + 1
+    }
+    if (last < text.length) builder.append(text.substring(last))
+    return builder.toAnnotatedString()
 }
 
 private fun summary(item: ChatMessage): String = when (item.kind) {

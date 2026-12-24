@@ -10,6 +10,9 @@ import th.takbairescue.radio.radio.RadioService
 
 /** Starts / stops the overlay from radio power, settings, and the notification restore action. */
 object FloatingPttController {
+    @Volatile var appInForeground: Boolean = true
+        private set
+
     fun canDrawOverlays(context: Context): Boolean =
         Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(context)
 
@@ -35,6 +38,7 @@ object FloatingPttController {
             wantOn = p.wantOn,
             remoteOff = p.remoteOff,
             canDrawOverlays = canDrawOverlays(context),
+            appInForeground = appInForeground,
         )
     }
 
@@ -61,23 +65,48 @@ object FloatingPttController {
         if (on && !canDrawOverlays(context)) {
             p.overlayPendingEnable = true
             p.overlayEnabled = false
+            p.overlayUserDisabled = false
             runCatching { context.startActivity(permissionIntent(context)) }
             sync(context)
             return
         }
         p.overlayPendingEnable = false
         p.overlayEnabled = on
+        p.overlayUserDisabled = !on
         if (on) p.overlayHidden = false
         sync(context)
     }
 
-    fun onAppResume(context: Context) {
+    fun enableAfterPermission(context: Context) {
         if (!prefsReady) return
         val p = RadioController.prefs
-        if (p.overlayPendingEnable && canDrawOverlays(context)) {
-            p.overlayPendingEnable = false
+        if (!canDrawOverlays(context)) return
+        p.overlayPendingEnable = false
+        if (FloatingPttRules.autoEnableAfterPermission(true, p.overlayUserDisabled, p.overlayEnabled)) {
             p.overlayEnabled = true
             p.overlayHidden = false
+        }
+        sync(context)
+    }
+
+    fun onAppResume(context: Context) {
+        appInForeground = true
+        if (!prefsReady) return
+        val p = RadioController.prefs
+        p.overlayHidden = FloatingPttRules.hiddenAfterReturningToApp(p.overlayHidden, appInForeground = true)
+        if (canDrawOverlays(context) && (p.overlayPendingEnable || !p.overlayUserDisabled)) {
+            enableAfterPermission(context)
+            return
+        }
+        sync(context)
+    }
+
+    fun onAppBackground(context: Context) {
+        appInForeground = false
+        if (!prefsReady) return
+        if (canDrawOverlays(context) && !RadioController.prefs.overlayUserDisabled) {
+            enableAfterPermission(context)
+            return
         }
         sync(context)
     }

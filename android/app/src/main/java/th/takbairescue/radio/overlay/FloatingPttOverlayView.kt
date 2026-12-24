@@ -126,8 +126,14 @@ class FloatingPttOverlayView(context: Context) : View(context) {
         canvas.drawPath(shieldPath, glowPaint)
         glowPaint.maskFilter = null
 
-        val bmp = shieldBitmap((right - left).toInt().coerceAtLeast(1), (bottom - top).toInt().coerceAtLeast(1))
-        canvas.drawBitmap(bmp, null, Rect(left.toInt(), top.toInt(), right.toInt(), bottom.toInt()), bitmapPaint)
+        val bmp = shieldBitmap()
+        val dest = FloatingPttRules.fitCenterDest(bmp.width, bmp.height, left, top, right, bottom)
+        canvas.drawBitmap(
+            bmp,
+            null,
+            Rect(dest[0].toInt(), dest[1].toInt(), dest[2].toInt(), dest[3].toInt()),
+            bitmapPaint,
+        )
 
         if (visual == OverlayVisual.TX || visual == OverlayVisual.RX) {
             drawWaves(canvas, left, top, right, bottom, color)
@@ -254,15 +260,13 @@ class FloatingPttOverlayView(context: Context) : View(context) {
         canvas.drawText(label, box.left + box.width / 2f, y, textPaint)
     }
 
-    private fun shieldBitmap(w: Int, h: Int): Bitmap {
+    private fun shieldBitmap(): Bitmap {
         val cached = shieldBmp
-        if (cached != null && cached.width == w && cached.height == h) return cached
+        if (cached != null && !cached.isRecycled) return cached
         val src = BitmapFactory.decodeResource(resources, R.drawable.logo_shield)
             ?: BitmapFactory.decodeResource(resources, R.drawable.logo)
-        val scaled = Bitmap.createScaledBitmap(src, w, h, true)
-        if (scaled !== src) src.recycle()
-        shieldBmp = scaled
-        return scaled
+        shieldBmp = src
+        return src
     }
 
     private fun buildShieldPath(left: Float, top: Float, right: Float, bottom: Float) {

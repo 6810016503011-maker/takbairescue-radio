@@ -59,6 +59,8 @@ object FloatingPttRules {
     const val DEFAULT_OPACITY = 88
     const val MINIMIZED_SCALE = 0.72f
     const val MINIMIZED_OPACITY_FACTOR = 0.78f
+    /** Official shield PNG is 169×256; never squash it into a square. */
+    const val SHIELD_ASPECT = 169f / 256f
 
     fun visual(transmitting: Boolean, activeSpeaker: String?, radioLive: Boolean): OverlayVisual = when {
         !radioLive -> OverlayVisual.IDLE
@@ -75,7 +77,19 @@ object FloatingPttRules {
         wantOn: Boolean,
         remoteOff: Boolean,
         canDrawOverlays: Boolean,
-    ): Boolean = enabled && !hidden && radioLive(wantOn, remoteOff) && canDrawOverlays
+        appInForeground: Boolean = false,
+    ): Boolean = enabled && !hidden && radioLive(wantOn, remoteOff) && canDrawOverlays && !appInForeground
+
+    /** After overlay permission is granted, auto-show stays on unless the user turned it off. */
+    fun autoEnableAfterPermission(
+        permissionGranted: Boolean,
+        userDisabled: Boolean,
+        currentlyEnabled: Boolean,
+    ): Boolean = currentlyEnabled || (permissionGranted && !userDisabled)
+
+    /** Temporary ✕ hide lasts only for the current background session. */
+    fun hiddenAfterReturningToApp(temporaryHidden: Boolean, appInForeground: Boolean): Boolean =
+        if (appInForeground) false else temporaryHidden
 
     fun notificationRestoreVisible(
         enabled: Boolean,
@@ -90,6 +104,50 @@ object FloatingPttRules {
         val base = (size.shieldDp * density).toInt().coerceAtLeast(1)
         return if (minimized) (base * MINIMIZED_SCALE).toInt().coerceAtLeast(1) else base
     }
+
+    fun shieldWidthPx(size: OverlaySize, minimized: Boolean, density: Float): Int =
+        (shieldPx(size, minimized, density) * SHIELD_ASPECT).toInt().coerceAtLeast(1)
+
+    fun fitCenterDest(
+        srcW: Int,
+        srcH: Int,
+        boxLeft: Float,
+        boxTop: Float,
+        boxRight: Float,
+        boxBottom: Float,
+    ): FloatArray {
+        val boxW = (boxRight - boxLeft).coerceAtLeast(1f)
+        val boxH = (boxBottom - boxTop).coerceAtLeast(1f)
+        val scale = min(boxW / srcW.coerceAtLeast(1), boxH / srcH.coerceAtLeast(1))
+        val dw = srcW * scale
+        val dh = srcH * scale
+        val left = boxLeft + (boxW - dw) / 2f
+        val top = boxTop + (boxH - dh) / 2f
+        return floatArrayOf(left, top, left + dw, top + dh)
+    }
+
+    fun clusterOnLeft(shieldCenterX: Int, screenW: Int): Boolean = shieldCenterX > screenW / 2
+
+    fun windowOriginForShield(shieldX: Int, shieldY: Int, layout: OverlayLayout): Pair<Int, Int> =
+        (shieldX - layout.shield.left) to (shieldY - layout.shield.top)
+
+    fun shieldOriginFromWindow(windowX: Int, windowY: Int, layout: OverlayLayout): Pair<Int, Int> =
+        (windowX + layout.shield.left) to (windowY + layout.shield.top)
+
+    fun clampShieldPosition(
+        shieldX: Int,
+        shieldY: Int,
+        shieldW: Int,
+        shieldH: Int,
+        screenW: Int,
+        screenH: Int,
+        insetLeft: Int,
+        insetTop: Int,
+        insetRight: Int,
+        insetBottom: Int,
+    ): Pair<Int, Int> = clampPosition(
+        shieldX, shieldY, shieldW, shieldH, screenW, screenH, insetLeft, insetTop, insetRight, insetBottom,
+    )
 
     fun viewAlpha(visual: OverlayVisual, opacityPercent: Int, minimized: Boolean): Float {
         if (visual != OverlayVisual.IDLE) return 1f
@@ -154,10 +212,12 @@ object FloatingPttRules {
         clusterOnLeft: Boolean,
     ): OverlayLayout {
         fun dp(v: Int) = (v * density).toInt().coerceAtLeast(1)
-        val shield = shieldPx(size, minimized, density)
+        val shieldH = shieldPx(size, minimized, density)
+        val shieldW = shieldWidthPx(size, minimized, density)
         val glow = dp(if (visual == OverlayVisual.IDLE) 10 else 16)
         val wave = if (visual == OverlayVisual.IDLE) 0 else dp(14)
-        val shieldBox = shield + glow * 2 + wave * 2
+        val shieldBoxW = shieldW + glow * 2 + wave * 2
+        val shieldBoxH = shieldH + glow * 2 + wave * 2
         val pillH = if (visual == OverlayVisual.RX && speakerLabel(speaker) != null) dp(26) else 0
         val pillGap = if (pillH > 0) dp(6) else 0
         val clusterBtn = dp(48)
@@ -166,19 +226,19 @@ object FloatingPttRules {
         val panelH = if (settingsOpen) dp(118) else 0
         val panelGap = if (settingsOpen) dp(8) else 0
 
-        val contentH = max(shieldBox, if (clusterOpen) clusterBtn else 0)
-        val width = shieldBox + clusterW
+        val contentH = max(shieldBoxH, if (clusterOpen) clusterBtn else 0)
+        val width = shieldBoxW + clusterW
         val height = contentH + pillGap + pillH + panelGap + panelH
 
         val shieldLeft = if (clusterOpen && clusterOnLeft) clusterW else 0
-        val shieldTop = ((contentH - shieldBox) / 2).coerceAtLeast(0)
-        val shieldRect = OverlayBox(shieldLeft, shieldTop, shieldLeft + shieldBox, shieldTop + shieldBox)
+        val shieldTop = ((contentH - shieldBoxH) / 2).coerceAtLeast(0)
+        val shieldRect = OverlayBox(shieldLeft, shieldTop, shieldLeft + shieldBoxW, shieldTop + shieldBoxH)
 
         var minimize: OverlayBox? = null
         var settings: OverlayBox? = null
         var hide: OverlayBox? = null
         if (clusterOpen) {
-            val clusterLeft = if (clusterOnLeft) 0 else shieldBox + dp(10)
+            val clusterLeft = if (clusterOnLeft) 0 else shieldBoxW + dp(10)
             val clusterTop = ((contentH - clusterBtn) / 2).coerceAtLeast(0)
             minimize = OverlayBox(clusterLeft, clusterTop, clusterLeft + clusterBtn, clusterTop + clusterBtn)
             settings = OverlayBox(clusterLeft + clusterBtn + clusterGap, clusterTop, clusterLeft + clusterBtn * 2 + clusterGap, clusterTop + clusterBtn)
@@ -186,8 +246,8 @@ object FloatingPttRules {
         }
 
         val pill = if (pillH > 0) {
-            val pillW = min(width, max(shieldBox, dp(96)))
-            val pillLeft = shieldLeft + (shieldBox - pillW) / 2
+            val pillW = min(width, max(shieldBoxW, dp(96)))
+            val pillLeft = shieldLeft + (shieldBoxW - pillW) / 2
             OverlayBox(pillLeft, contentH + pillGap, pillLeft + pillW, contentH + pillGap + pillH)
         } else null
 

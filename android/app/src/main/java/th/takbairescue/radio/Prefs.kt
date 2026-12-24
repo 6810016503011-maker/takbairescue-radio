@@ -110,6 +110,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("overlayEnabled", false)
         set(v) { p.edit().putBoolean("overlayEnabled", v).commit() }
 
+    /** True after the user explicitly turns Floating PTT off in settings. */
+    var overlayUserDisabled: Boolean
+        get() = p.getBoolean("overlayUserDisabled", false)
+        set(v) { p.edit().putBoolean("overlayUserDisabled", v).commit() }
+
     var overlayPendingEnable: Boolean
         get() = p.getBoolean("overlayPendingEnable", false)
         set(v) { p.edit().putBoolean("overlayPendingEnable", v).commit() }

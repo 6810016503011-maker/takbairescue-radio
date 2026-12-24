@@ -374,8 +374,8 @@ private val OnGold: Color get() = WebOnPrimary
 
 /**
  * The radio tab holds the room title + chevron, connection/speaker row,
- * "เปิดพูดอัตโนมัติ", the PTT button, RX/TX meters, the hint line, the "ปิดวิทยุ" button,
- * then the circular chat button centered underneath with comfortable spacing.
+ * "เปิดพูดอัตโนมัติ", the PTT button, RX/TX meters, the hint line, and the "ปิดวิทยุ" button.
+ * The circular chat button sits in the top-right of the gold card, beside the VOX row.
  */
 @Composable
 fun RadioScreen(ui: RadioUiState, chatUnread: Int, onChannels: () -> Unit, onPowerOff: () -> Unit, onOpenChat: () -> Unit) {
@@ -400,6 +400,7 @@ fun RadioScreen(ui: RadioUiState, chatUnread: Int, onChannels: () -> Unit, onPow
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(WebPrimary)) {
             CompositionLocalProvider(LocalContentColor provides OnGold) {
                 TalkerHero(ui, onChannels)
+                Box(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(
@@ -460,11 +461,13 @@ fun RadioScreen(ui: RadioUiState, chatUnread: Int, onChannels: () -> Unit, onPow
                         Text(if (ui.remoteOff) "เปิดวิทยุ" else "ปิดวิทยุ", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
+                ChatFab(
+                    chatUnread,
+                    onOpenChat,
+                    Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 8.dp),
+                )
+                }
             }
-        }
-        Spacer(Modifier.height(20.dp))
-        Box(Modifier.fillMaxWidth().padding(bottom = 12.dp), contentAlignment = Alignment.Center) {
-            ChatFab(chatUnread, onOpenChat)
         }
         Spacer(Modifier.height(16.dp))
     }
@@ -957,6 +960,8 @@ fun AdminScreen(ui: RadioUiState, back: () -> Unit) {
         WebHeader("ผู้ดูแล", back)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             result?.let { NoticeCard(it) }
+            AdminAiBlock()
+            Spacer(Modifier.height(16.dp))
             Row {
                 Button({ scope.launch { result = RadioController.adminPower(null, false) } }, colors = ButtonDefaults.buttonColors(containerColor = RescueRed)) { Text("ปิดวิทยุทุกเครื่อง") }
                 Spacer(Modifier.width(8.dp))
@@ -1050,6 +1055,99 @@ fun AdminScreen(ui: RadioUiState, back: () -> Unit) {
     }
 }
 
+
+@Composable
+private fun AdminAiBlock() {
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var history by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var pending by remember { mutableStateOf(listOf<Triple<String, String, String>>()) }
+    var incidents by remember { mutableStateOf(listOf<String>()) }
+    var muted by remember { mutableStateOf(false) }
+    var showLog by remember { mutableStateOf(false) }
+    fun apply(body: org.json.JSONObject) {
+        muted = body.optBoolean("groupMuted")
+        val hist = body.optJSONArray("history")
+        history = buildList {
+            if (hist != null) for (i in 0 until hist.length()) {
+                val o = hist.optJSONObject(i) ?: continue
+                add((if (o.optString("role") == "user") "ผู้ดูแล" else "TAKBAIRESCUE AI") to o.optString("text"))
+            }
+        }
+        val pend = body.optJSONArray("pending")
+        pending = buildList {
+            if (pend != null) for (i in 0 until pend.length()) {
+                val o = pend.optJSONObject(i) ?: continue
+                add(Triple(o.optString("id"), o.optString("action"), o.optString("summary")))
+            }
+        }
+        val logs = body.optJSONArray("incidents")
+        incidents = buildList {
+            if (logs != null) for (i in 0 until logs.length()) {
+                val o = logs.optJSONObject(i) ?: continue
+                add("${o.optString("component")}: ${o.optString("symptom")} → ${o.optString("action")}")
+            }
+        }
+    }
+    fun call(action: String, fields: Map<String, Any?> = emptyMap()) {
+        busy = true
+        scope.launch {
+            when (val r = RadioController.api().ai(action, RadioController.liveToken(), fields)) {
+                is th.takbairescue.radio.net.ApiResult.Ok -> { apply(r.value); error = null }
+                is th.takbairescue.radio.net.ApiResult.Err -> error = if (r.error == "unauthorized") "ต้องเข้าเป็นผู้ดูแลก่อนใช้ TAKBAIRESCUE AI" else "ติดต่อผู้ช่วย AI ไม่สำเร็จ"
+            }
+            busy = false
+        }
+    }
+    LaunchedEffect(Unit) { call("status") }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text("TAKBAIRESCUE AI", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("แชทส่วนตัวผู้ดูแล · ไม่ปนกับแชทกลุ่ม", fontSize = 12.sp, color = WebMutedFg)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("เช็กสุขภาพระบบ", "ใครออนไลน์อยู่").forEach { chip ->
+                    OutlinedButton({ call("chat", mapOf("text" to chip)) }, enabled = !busy) { Text(chip, fontSize = 12.sp) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("สรุปปัญหาวันนี้", "วิเคราะห์ Zello Bridge").forEach { chip ->
+                    OutlinedButton({ call("chat", mapOf("text" to chip)) }, enabled = !busy) { Text(chip, fontSize = 12.sp) }
+                }
+            }
+            TextButton({ call(if (muted) "unmute-group" else "mute-group") }) {
+                Text(if (muted) "เปิด @AI ในกลุ่ม" else "ปิด @AI ในกลุ่ม")
+            }
+            pending.forEach { (id, action, summary) ->
+                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text("รออนุมัติ · $action", fontWeight = FontWeight.SemiBold)
+                        Text(summary, fontSize = 13.sp)
+                        Row {
+                            TextButton({ call("approve", mapOf("id" to id)) }) { Text("อนุมัติ") }
+                            TextButton({ call("cancel", mapOf("id" to id)) }) { Text("ยกเลิก", color = WebRed) }
+                        }
+                    }
+                }
+            }
+            history.takeLast(8).forEach { (who, line) ->
+                Text("$who: $line", fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("ถามผู้ช่วยผู้ดูแล…") })
+            Button({
+                val value = text.trim()
+                if (value.isEmpty()) return@Button
+                text = ""
+                call("chat", mapOf("text" to value))
+            }, enabled = !busy && text.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("ส่ง") }
+            TextButton({ showLog = !showLog }) { Text(if (showLog) "ซ่อนบันทึกเหตุการณ์" else "ดูบันทึกเหตุการณ์") }
+            if (showLog) incidents.forEach { Text(it, fontSize = 12.sp, color = WebMutedFg) }
+            error?.let { Text(it, color = WebRed, fontSize = 13.sp) }
+        }
+    }
+}
 
 @Composable
 private fun ReplayDock() {
