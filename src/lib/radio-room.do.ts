@@ -9,6 +9,7 @@ type SocketAttachment = {
   identity?: string;
   role?: string;
   authed?: boolean;
+  kind?: "audio" | "chat";
 };
 
 const PING = '{"type":"ping"}';
@@ -31,16 +32,21 @@ export class RadioRoom {
     if (request.method === "POST" && url.pathname === "/internal/power") {
       return this.broadcastPower(request);
     }
+    if (request.method === "POST" && url.pathname === "/internal/chat") {
+      return this.broadcastChat(request);
+    }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
+    const chatMatch = /^\/chat\/([^/]+)$/.exec(url.pathname);
+    if (chatMatch) return this.acceptChatSocket(request, decodeURIComponent(chatMatch[1] ?? ""));
     const match = /^\/room\/([^/]+)$/.exec(url.pathname);
     if (!match) return new Response("not found", { status: 404 });
     const roomName = decodeURIComponent(match[1] ?? "");
     const pair = new WebSocketPair();
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ room: roomName, authed: false } satisfies SocketAttachment);
+    server.serializeAttachment({ room: roomName, authed: false, kind: "audio" } satisfies SocketAttachment);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -48,6 +54,10 @@ export class RadioRoom {
     const attachment = readAttachment(ws);
     if (!attachment?.room) {
       ws.close(4002, "no room");
+      return;
+    }
+    if (attachment.kind === "chat") {
+      // Chat send/admin goes through the Worker HTTP API. Ignore socket payloads except ping.
       return;
     }
     if (!attachment.authed) {
@@ -70,12 +80,72 @@ export class RadioRoom {
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
+    const attachment = readAttachment(ws);
+    if (attachment?.kind === "chat") return;
     const sink = this.sinks.get(ws);
     if (sink && this.core) this.core.remove(sink);
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
     await this.webSocketClose(ws);
+  }
+
+  private acceptChatSocket(request: Request, roomName: string): Response {
+    if (request.headers.get("x-chat-internal") !== "1") {
+      return new Response("unauthorized", { status: 401 });
+    }
+    const identity = request.headers.get("x-chat-identity")?.trim() ?? "";
+    if (!roomName || !identity) return new Response("unauthorized", { status: 401 });
+    const pair = new WebSocketPair();
+    const server = pair[1];
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({
+      room: roomName,
+      identity,
+      role: request.headers.get("x-chat-admin") === "1" ? "admin" : "user",
+      authed: true,
+      kind: "chat",
+    } satisfies SocketAttachment);
+    try {
+      server.send(JSON.stringify({ type: "chat-ready", room: roomName, identity }));
+    } catch {
+      /* ignore */
+    }
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  private async broadcastChat(request: Request): Promise<Response> {
+    let body: { room?: unknown; event?: unknown; message?: unknown; id?: unknown; pinnedId?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return Response.json({ ok: false, error: "invalid_request" }, { status: 400 });
+    }
+    const roomName = typeof body.room === "string" ? body.room : "";
+    const event = typeof body.event === "string" ? body.event : "";
+    if (!roomName || !event) {
+      return Response.json({ ok: false, error: "invalid_request" }, { status: 400 });
+    }
+    const payload = JSON.stringify({
+      type: "chat",
+      event,
+      room: roomName,
+      ...(body.message !== undefined ? { message: body.message } : {}),
+      ...(typeof body.id === "string" ? { id: body.id } : {}),
+      ...(body.pinnedId === null || typeof body.pinnedId === "string" ? { pinnedId: body.pinnedId } : {}),
+    });
+    let delivered = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = readAttachment(ws);
+      if (attachment?.kind !== "chat" || attachment.room !== roomName || !attachment.authed) continue;
+      try {
+        ws.send(payload);
+        delivered += 1;
+      } catch {
+        /* ignore */
+      }
+    }
+    return Response.json({ ok: true, delivered });
   }
 
   private async broadcastPower(request: Request): Promise<Response> {
@@ -104,6 +174,7 @@ export class RadioRoom {
     const sockets = this.ctx.getWebSockets();
     for (const ws of sockets) {
       const attachment = readAttachment(ws);
+      if (attachment?.kind === "chat") continue;
       if (!attachment?.authed || !attachment.identity || !attachment.room) continue;
       const room = this.ensureRoom(attachment.room);
       room.reattach(this.wrap(ws), attachment.identity, attachment.role ?? "user");

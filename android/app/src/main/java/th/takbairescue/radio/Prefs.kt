@@ -101,6 +101,10 @@ class Prefs(context: Context) {
         get() = p.getBoolean("allowRemoteWake", true)
         set(v) { p.edit().putBoolean("allowRemoteWake", v).commit() }
 
+    var chatMuted: Boolean
+        get() = p.getBoolean("chatMuted", false)
+        set(v) { p.edit().putBoolean("chatMuted", v).commit() }
+
     var fcmToken: String
         get() = p.getString("fcmToken", "") ?: ""
         set(v) = p.edit().putString("fcmToken", v).apply()

@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
                 val id = intent.getStringExtra(EXTRA_REMOTE_WAKE_ID).orEmpty().ifEmpty { "wake-${System.currentTimeMillis()}" }
                 RadioController.applyRemotePower(PowerCommand(id, true, System.currentTimeMillis()))
             }
+            ACTION_OPEN_CHAT -> th.takbairescue.radio.radio.ChatStore.requestOpen()
         }
     }
 
@@ -153,6 +154,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_CONFIRM_OFF = "th.takbairescue.radio.CONFIRM_OFF"
         const val ACTION_POWER_ON = "th.takbairescue.radio.POWER_ON"
         const val ACTION_REMOTE_WAKE = "th.takbairescue.radio.REMOTE_WAKE"
+        const val ACTION_OPEN_CHAT = "th.takbairescue.radio.OPEN_CHAT"
         const val EXTRA_REMOTE_WAKE_ID = "remote_wake_id"
     }
 }

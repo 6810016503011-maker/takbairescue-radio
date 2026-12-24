@@ -139,6 +139,122 @@
   touch-action: none;
 }
 
+.chat-fab {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 3.6rem;
+  height: 3.6rem;
+  border-radius: 999px;
+  border: 1px solid rgba(210, 216, 224, 0.38);
+  background: rgba(42, 46, 54, 0.94);
+  box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.7);
+}
+
+.chat-fab-badge {
+  position: absolute;
+  top: -0.28rem;
+  right: -0.28rem;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  padding: 0 0.28rem;
+  border-radius: 999px;
+  background: #ff5a4e;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1.35rem;
+  text-align: center;
+}
+
+.chat-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(5, 10, 20, 0.55);
+}
+
+.chat-sheet-card {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 42rem);
+  height: min(92dvh, 46rem);
+  overflow: hidden;
+  border-radius: 1.25rem 1.25rem 0 0;
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 -16px 40px -24px rgba(0, 0, 0, 0.6);
+}
+
+.chat-sheet-list {
+  flex: 1;
+  overflow: auto;
+  padding: 0.85rem 1rem 1rem;
+}
+
+.chat-bubble {
+  margin-bottom: 0.7rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--card);
+}
+
+.chat-bubble-mine {
+  border-color: color-mix(in oklab, var(--primary) 40%, var(--border));
+}
+
+.chat-maps {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.8rem;
+  background: color-mix(in oklab, #2f80ff 16%, transparent);
+  color: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.chat-sheet-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.7rem 0.8rem calc(0.8rem + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+
+.chat-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.88);
+}
+
+.chat-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+@media (min-width: 1024px) {
+  .chat-sheet {
+    align-items: center;
+  }
+  .chat-sheet-card {
+    height: min(86dvh, 44rem);
+    border-radius: 1.25rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

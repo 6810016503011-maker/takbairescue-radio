@@ -117,6 +117,7 @@ export async function runAdminAction(input: {
   session?: string;
   fcmToken?: string;
   allowRemoteWake?: boolean | null;
+  chatMuted?: boolean | null;
   remove?: boolean;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   if (!input.config.configured && input.action !== "list") {
@@ -366,6 +367,7 @@ async function registerFcm(input: Parameters<typeof runAdminAction>[0]) {
     callsign: participant.identity,
     token: input.fcmToken ?? "",
     allowRemoteWake: input.allowRemoteWake !== false,
+    ...(typeof input.chatMuted === "boolean" ? { chatMuted: input.chatMuted } : {}),
   });
   if (!saved) return fail(400, "invalid_request");
   return {
@@ -374,6 +376,7 @@ async function registerFcm(input: Parameters<typeof runAdminAction>[0]) {
       ok: true,
       callsign: saved.callsign,
       allowRemoteWake: saved.allowRemoteWake,
+      chatMuted: saved.chatMuted === true,
     },
   };
 }

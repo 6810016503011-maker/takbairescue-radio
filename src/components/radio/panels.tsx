@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ChatFab } from "@/components/radio/chat-fab";
 import { DispatchCenter, type DispatchCenterProps } from "@/components/radio/dispatch-center";
 import { ReadinessPanel } from "@/components/radio/readiness-panel";
 import { ReplayDock } from "@/components/radio/replay-dock";
@@ -227,6 +228,8 @@ export function RadioPanel({
   onToggleVox,
   transportLabel,
   linkUp,
+  chatUnread = 0,
+  onOpenChat,
 }: {
   canTransmit: boolean;
   pttEnabled: boolean;
@@ -255,6 +258,8 @@ export function RadioPanel({
   onToggleVox: () => void;
   transportLabel?: string | null;
   linkUp?: boolean;
+  chatUnread?: number;
+  onOpenChat?: () => void;
 }) {
   const linked = linkUp ?? connection === "connected";
   const ready = pttEnabled && canTransmit;
@@ -381,6 +386,11 @@ export function RadioPanel({
                 <LockKeyhole aria-hidden="true" />
                 {powered ? "ปิดวิทยุ" : "เข้าสู่ระบบวิทยุ"}
               </Button>
+              {token && onOpenChat ? (
+                <div className="mt-5 flex justify-center lg:hidden">
+                  <ChatFab unread={chatUnread} onClick={onOpenChat} />
+                </div>
+              ) : null}
               <p className="mt-3 flex items-center gap-2 text-center text-sm font-semibold text-primary-foreground/80 lg:mt-4">
                 <LockKeyhole className="size-4" aria-hidden="true" />
                 {ready
@@ -430,6 +440,11 @@ export function RadioPanel({
               <LockKeyhole aria-hidden="true" />
               {powered ? "ปิดวิทยุ" : "เข้าสู่ระบบวิทยุ"}
             </Button>
+            {token && onOpenChat ? (
+              <div className="mt-5 flex justify-center">
+                <ChatFab unread={chatUnread} onClick={onOpenChat} />
+              </div>
+            ) : null}
             {powered ? (
               <Button
                 type="button"

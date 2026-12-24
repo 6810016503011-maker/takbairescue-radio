@@ -155,6 +155,8 @@ object RadioController : LiveKitEngine.Listener {
 
     fun api() = RadioApi(prefs.serverUrl)
 
+    fun liveToken(): String = current?.token.orEmpty()
+
     private fun preferBackup(): Boolean =
         prefs.preferBackup || prefs.minutesQuotaUntil > System.currentTimeMillis()
 
@@ -249,6 +251,7 @@ object RadioController : LiveKitEngine.Listener {
         val fcm = prefs.fcmToken
         val live = current?.token.orEmpty()
         prefs.session = ""
+        ChatStore.stop()
         powerOff()
         controlPollJob?.cancel(); controlPollJob = null
         if (s.isNotEmpty() || fcm.isNotEmpty()) scope.launch {
@@ -299,6 +302,7 @@ object RadioController : LiveKitEngine.Listener {
         current = result
         result.control?.let { applyControl(it) }
         registerFcmToken()
+        ChatStore.start()
         if (prefs.remoteOff) return false
         _ui.update {
             it.copy(
@@ -1030,6 +1034,11 @@ object RadioController : LiveKitEngine.Listener {
         scope.launch { if (!restoreAndConnect()) scheduleReconnect() }
     }
 
+    fun setChatMuted(on: Boolean) {
+        prefs.chatMuted = on
+        registerFcmToken()
+    }
+
     fun setAllowRemoteWake(on: Boolean) {
         prefs.allowRemoteWake = on
         if (!on && !prefs.wantOn) {
@@ -1058,7 +1067,7 @@ object RadioController : LiveKitEngine.Listener {
                     it.session?.let { next -> prefs.session = next }
                 }?.token
                 ?: ""
-            runCatching { api().registerFcm(live, prefs.session, fcm, prefs.allowRemoteWake) }
+            runCatching { api().registerFcm(live, prefs.session, fcm, prefs.allowRemoteWake, chatMuted = prefs.chatMuted) }
         }
     }
 

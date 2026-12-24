@@ -310,6 +310,7 @@ export async function handleRadioAdmin(request: Request): Promise<Response> {
     fcmToken: stringField(record, "fcmToken"),
     allowRemoteWake:
       typeof record["allowRemoteWake"] === "boolean" ? record["allowRemoteWake"] : null,
+    chatMuted: typeof record["chatMuted"] === "boolean" ? record["chatMuted"] : null,
     remove: record["remove"] === true,
   });
   if (outcome.body["error"] === "unauthorized") {

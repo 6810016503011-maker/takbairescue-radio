@@ -1,0 +1,333 @@
+import { useEffect, useRef, useState } from "react";
+import { Camera, MapPin, Pin, Send, Trash2, X } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { compressChatPhoto } from "@/lib/chat-photo";
+import { mapsUrl, type ChatMessage } from "@/lib/radio-chat";
+
+type ChatPanelProps = {
+  token: string;
+  identity: string | null;
+  admin: boolean;
+  messages: ChatMessage[];
+  pinnedId: string | null;
+  live: boolean;
+  error: string | null;
+  onClose: () => void;
+  onRefresh: () => Promise<void>;
+};
+
+export function ChatPanel({
+  token,
+  identity,
+  admin,
+  messages,
+  pinnedId,
+  live,
+  error,
+  onClose,
+  onRefresh,
+}: ChatPanelProps) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const pinned = messages.find((item) => item.id === pinnedId) ?? null;
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length]);
+
+  async function post(body: Record<string, unknown>) {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const response = await fetch("/api/radio-chat", {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ token, ...body }),
+      });
+      const payload = (await response.json()) as { ok?: boolean; error?: string };
+      if (!response.ok || !payload.ok) {
+        setStatus(chatError(payload.error));
+        return false;
+      }
+      await onRefresh();
+      return true;
+    } catch {
+      setStatus("ส่งไม่สำเร็จ กรุณาลองใหม่");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendText() {
+    const value = text.trim();
+    if (!value) return;
+    const ok = await post({ action: "send", kind: "text", text: value });
+    if (ok) setText("");
+  }
+
+  async function sendLocation() {
+    if (!navigator.geolocation) {
+      setStatus("อุปกรณ์นี้ไม่รองรับการระบุพิกัด");
+      return;
+    }
+    setBusy(true);
+    setStatus("กำลังอ่านพิกัด GPS…");
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        void post({
+          action: "send",
+          kind: "location",
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+        }).then((ok) => {
+          if (ok) setStatus(null);
+        });
+      },
+      (geoError) => {
+        setBusy(false);
+        if (geoError.code === geoError.PERMISSION_DENIED) {
+          setStatus("ไม่ได้รับอนุญาตให้ใช้ตำแหน่ง กรุณาเปิดสิทธิ์ตำแหน่งในการตั้งค่าเบราว์เซอร์");
+        } else if (geoError.code === geoError.TIMEOUT) {
+          setStatus("อ่านพิกัดไม่ทันเวลา กรุณาลองใหม่ในที่โล่ง");
+        } else {
+          setStatus("อ่านพิกัดไม่สำเร็จ กรุณาเปิด GPS แล้วลองใหม่");
+        }
+      },
+      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 8_000 },
+    );
+  }
+
+  async function sendPhoto(file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    setStatus("กำลังย่อรูปหน้างาน…");
+    try {
+      const dataUrl = await compressChatPhoto(file);
+      const response = await fetch("/api/radio-chat-photo", {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ token, dataUrl }),
+      });
+      const payload = (await response.json()) as { ok?: boolean; error?: string };
+      if (!response.ok || !payload.ok) {
+        setStatus(payload.error === "invalid_photo" ? "รูปใหญ่เกินไป กรุณาถ่ายใหม่" : "ส่งรูปไม่สำเร็จ");
+        return;
+      }
+      setStatus(null);
+      await onRefresh();
+    } catch {
+      setStatus("ย่อหรือส่งรูปไม่สำเร็จ");
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  return (
+    <div className="chat-sheet" role="dialog" aria-modal="true" aria-label="แชทกลุ่มกู้ภัย">
+      <div className="chat-sheet-card">
+        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <div>
+            <p className="text-xs font-semibold text-muted-foreground">มูลนิธิเซิ่งหมู่ธารน้ำใจ · เขตตากใบ</p>
+            <h2 className="text-lg font-bold">แชทกลุ่ม</h2>
+            <p className="text-xs text-muted-foreground">
+              {live ? "เชื่อมต่อสด · วิทยุยังเปิดฟังอยู่" : "กำลังซิงค์ข้อความ · วิทยุยังเปิดฟังอยู่"}
+            </p>
+          </div>
+          <Button type="button" variant="ghost" size="icon" aria-label="ปิดแชท" onClick={onClose}>
+            <X />
+          </Button>
+        </header>
+        {pinned ? (
+          <div className="border-b border-border bg-primary/10 px-4 py-2 text-sm">
+            <p className="text-xs font-semibold text-primary">ข้อความปักหมุด · {pinned.from}</p>
+            <p className="mt-0.5 line-clamp-2">{messageSummary(pinned)}</p>
+          </div>
+        ) : null}
+        <div className="chat-sheet-list">
+          {messages.length === 0 ? (
+            <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+              ยังไม่มีข้อความ ส่งพิกัดหรือรูปหน้างานให้ทีมได้ทันที
+            </p>
+          ) : (
+            messages.map((item) => (
+              <article
+                key={item.id}
+                className={`chat-bubble ${item.from === identity ? "chat-bubble-mine" : ""}`}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-xs font-semibold">{item.from}</p>
+                  <time className="text-[11px] text-muted-foreground">{formatLocalTime(item.at)}</time>
+                </div>
+                {item.kind === "text" ? <p className="mt-1 whitespace-pre-wrap break-words">{item.text}</p> : null}
+                {item.kind === "location" && item.lat != null && item.lng != null ? (
+                  <a
+                    className="chat-maps"
+                    href={mapsUrl(item.lat, item.lng)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <MapPin className="size-4" aria-hidden="true" />
+                    <span>
+                      เปิดแผนที่ {item.lat.toFixed(5)}, {item.lng.toFixed(5)}
+                      {item.note ? ` · ${item.note}` : ""}
+                    </span>
+                  </a>
+                ) : null}
+                {item.kind === "photo" && item.photoId ? (
+                  <button
+                    type="button"
+                    className="mt-2 block overflow-hidden rounded-xl"
+                    onClick={() =>
+                      setPreview(
+                        `/api/radio-chat-photo?id=${encodeURIComponent(item.photoId!)}&token=${encodeURIComponent(token)}`,
+                      )
+                    }
+                  >
+                    <img
+                      src={`/api/radio-chat-photo?id=${encodeURIComponent(item.photoId)}&token=${encodeURIComponent(token)}`}
+                      alt={item.note || "รูปหน้างาน"}
+                      className="max-h-48 w-full object-cover"
+                    />
+                  </button>
+                ) : null}
+                {admin ? (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-xs"
+                      onClick={() => void post({ action: pinnedId === item.id ? "unpin" : "pin", id: item.id })}
+                    >
+                      <Pin className="size-3.5" />
+                      {pinnedId === item.id ? "เลิกปักหมุด" : "ปักหมุด"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-xs text-radio-red"
+                      onClick={() => void post({ action: "delete", id: item.id })}
+                    >
+                      <Trash2 className="size-3.5" />
+                      ลบ
+                    </Button>
+                  </div>
+                ) : null}
+              </article>
+            ))
+          )}
+          <div ref={bottomRef} />
+        </div>
+        {admin ? (
+          <div className="border-t border-border px-4 py-2">
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-9 w-full text-radio-red"
+              onClick={() => {
+                if (window.confirm("ล้างประวัติแชททั้งหมด?")) void post({ action: "clear" });
+              }}
+            >
+              ล้างแชท
+            </Button>
+          </div>
+        ) : null}
+        {status || error ? (
+          <p className="px-4 pb-1 text-sm text-radio-red" role="status">
+            {status ?? "โหลดแชทไม่สำเร็จ"}
+          </p>
+        ) : null}
+        <form
+          className="chat-sheet-input"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendText();
+          }}
+        >
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(event) => void sendPhoto(event.target.files?.[0])}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-11 shrink-0 px-3"
+            disabled={busy || !token}
+            onClick={() => void sendLocation()}
+          >
+            <MapPin className="size-4" />
+            ส่งพิกัด
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-11 shrink-0 px-3"
+            disabled={busy || !token}
+            onClick={() => fileRef.current?.click()}
+          >
+            <Camera className="size-4" />
+            ส่งรูป
+          </Button>
+          <input
+            value={text}
+            onChange={(event) => setText(event.target.value.slice(0, 1000))}
+            placeholder="พิมพ์ข้อความ…"
+            className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-background px-3 text-sm"
+            maxLength={1000}
+          />
+          <Button type="submit" className="h-11 shrink-0 px-3" disabled={busy || !text.trim()}>
+            <Send className="size-4" />
+            ส่ง
+          </Button>
+        </form>
+      </div>
+      {preview ? (
+        <button type="button" className="chat-preview" onClick={() => setPreview(null)} aria-label="ปิดรูป">
+          <img src={preview} alt="รูปหน้างานขนาดเต็ม" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function formatLocalTime(at: number): string {
+  try {
+    return new Date(at).toLocaleString("th-TH", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
+  } catch {
+    return "";
+  }
+}
+
+function messageSummary(message: ChatMessage): string {
+  if (message.kind === "location") return message.note || "พิกัด GPS";
+  if (message.kind === "photo") return message.note || "รูปหน้างาน";
+  return message.text || "";
+}
+
+function chatError(error?: string): string {
+  if (error === "too_long") return "ข้อความยาวเกิน 1,000 ตัวอักษร";
+  if (error === "rate_limited") return "ส่งถี่เกินไป กรุณารอสักครู่";
+  if (error === "unauthorized") return "กรุณาเข้าสู่ระบบวิทยุก่อนใช้แชท";
+  return "ส่งไม่สำเร็จ กรุณาลองใหม่";
+}

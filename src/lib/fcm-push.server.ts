@@ -125,6 +125,31 @@ export function radioPowerFcmPayload(input: {
   };
 }
 
+/** Data-only chat payload. Distinct from radio-power so it never wakes radio audio. */
+export function chatMessageFcmPayload(input: {
+  token: string;
+  id: string;
+  from: string;
+  kind: string;
+  preview: string;
+  ts: number;
+}): Record<string, unknown> {
+  return {
+    message: {
+      token: input.token,
+      android: { priority: "HIGH" },
+      data: {
+        type: "chat-message",
+        id: input.id,
+        from: input.from,
+        kind: input.kind,
+        preview: input.preview.slice(0, 180),
+        ts: String(input.ts),
+      },
+    },
+  };
+}
+
 function http(): typeof fetch {
   return fetchOverride ?? fetch;
 }
@@ -196,6 +221,56 @@ export async function sendRadioWakePushes(input: {
       }
     } catch (error) {
       console.error("fcm send failed", error);
+    }
+  }
+  return { configured: true, sent };
+}
+
+export async function sendChatPushes(input: {
+  tokens: FcmTokenRecord[];
+  id: string;
+  from: string;
+  kind: string;
+  preview: string;
+  ts: number;
+  env?: NodeJS.ProcessEnv;
+}): Promise<FcmSendResult> {
+  const account = readFcmServiceAccount(input.env ?? process.env);
+  if (!account) return { configured: false, sent: 0 };
+  if (input.tokens.length === 0) return { configured: true, sent: 0 };
+  const access = await googleAccessToken(account);
+  if (!access) return { configured: true, sent: 0 };
+  const url = `https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`;
+  let sent = 0;
+  for (const record of input.tokens) {
+    try {
+      const response = await http()(url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${access}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(
+          chatMessageFcmPayload({
+            token: record.token,
+            id: input.id,
+            from: input.from,
+            kind: input.kind,
+            preview: input.preview,
+            ts: input.ts,
+          }),
+        ),
+      });
+      const text = await response.text();
+      if (response.ok) {
+        sent += 1;
+        continue;
+      }
+      if (tokenGone(response.status, text)) {
+        await pruneFcmToken(record.callsign, record.token);
+      }
+    } catch (error) {
+      console.error("fcm chat send failed", error);
     }
   }
   return { configured: true, sent };

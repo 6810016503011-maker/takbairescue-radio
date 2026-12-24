@@ -81,7 +81,7 @@ import th.takbairescue.radio.dispatch.ReplayRecorder
 import th.takbairescue.radio.radio.RadioUiState
 import th.takbairescue.radio.radio.TonePlayer
 
-enum class Screen { RADIO, CHANNELS, LOG, MEMBERS, PROFILE, SETTINGS, PTT, READINESS, ADMIN }
+enum class Screen { RADIO, CHANNELS, LOG, MEMBERS, PROFILE, SETTINGS, PTT, READINESS, ADMIN, CHAT }
 
 private const val ORG = "มูลนิธิเซิ่งหมู่ธารน้ำใจ · เขตตากใบ"
 
@@ -109,8 +109,12 @@ fun RadioApp(activity: MainActivity) {
         var screen by rememberSaveable { mutableStateOf(if (RadioController.prefs.readinessSeen) Screen.RADIO else Screen.READINESS) }
         var confirmOff by activity.confirmOff
         var showAlert by remember { mutableStateOf(false) }
+        val chatUi by th.takbairescue.radio.radio.ChatStore.ui.collectAsStateWithLifecycle()
         val showLogin = !ui.wantOn && screen == Screen.RADIO
-        BackHandler(enabled = screen in setOf(Screen.CHANNELS, Screen.LOG, Screen.MEMBERS, Screen.PROFILE, Screen.SETTINGS, Screen.PTT, Screen.ADMIN)) {
+        LaunchedEffect(chatUi.openRequested) {
+            if (chatUi.openRequested && RadioController.prefs.session.isNotEmpty()) screen = Screen.CHAT
+        }
+        BackHandler(enabled = screen in setOf(Screen.CHANNELS, Screen.LOG, Screen.MEMBERS, Screen.PROFILE, Screen.SETTINGS, Screen.PTT, Screen.ADMIN, Screen.CHAT)) {
             screen = if (screen == Screen.PTT || screen == Screen.ADMIN) Screen.SETTINGS else Screen.RADIO
         }
         Surface(Modifier.fillMaxSize(), color = WebBackground, contentColor = WebForeground) {
@@ -122,6 +126,7 @@ fun RadioApp(activity: MainActivity) {
                     }
                     screen == Screen.PTT -> PttAdvancedScreen { screen = Screen.SETTINGS }
                     screen == Screen.ADMIN -> AdminScreen(ui) { screen = Screen.SETTINGS }
+                    screen == Screen.CHAT -> ChatScreen(ui, activity) { screen = Screen.RADIO }
                     showLogin -> LoginScreen(ui, activity)
                     else -> Column(Modifier.fillMaxSize()) {
                         ConsoleHeader(
@@ -135,7 +140,13 @@ fun RadioApp(activity: MainActivity) {
                                 Screen.MEMBERS -> MembersScreen(ui)
                                 Screen.PROFILE -> ProfileScreen(ui)
                                 Screen.SETTINGS -> SettingsScreen(ui, activity, open = { screen = it })
-                                else -> RadioScreen(ui, onChannels = { screen = Screen.CHANNELS }, onPowerOff = { confirmOff = true })
+                                else -> RadioScreen(
+                                    ui,
+                                    chatUnread = chatUi.unread,
+                                    onChannels = { screen = Screen.CHANNELS },
+                                    onPowerOff = { confirmOff = true },
+                                    onOpenChat = { screen = Screen.CHAT },
+                                )
                             }
                         }
                         BottomTabs(screen) { screen = it }
@@ -355,12 +366,12 @@ fun NoticeCard(text: String) {
 private val OnGold: Color get() = WebOnPrimary
 
 /**
- * The radio tab holds ONLY what the reference shows: room title + chevron, connection/speaker row,
- * "เปิดพูดอัตโนมัติ", the PTT button, RX/TX meters, the hint line and the "ปิดวิทยุ" button.
- * Nothing is placed after "ปิดวิทยุ".
+ * The radio tab holds the room title + chevron, connection/speaker row,
+ * "เปิดพูดอัตโนมัติ", the PTT button, RX/TX meters, the hint line, the "ปิดวิทยุ" button,
+ * then the circular chat button centered underneath with comfortable spacing.
  */
 @Composable
-fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit) {
+fun RadioScreen(ui: RadioUiState, chatUnread: Int, onChannels: () -> Unit, onPowerOff: () -> Unit, onOpenChat: () -> Unit) {
     val linked = ui.linkUp || ui.connection == ConnectionState.CONNECTED
     val ready = ui.pttEnabled
     val ctx = LocalContext.current
@@ -444,6 +455,11 @@ fun RadioScreen(ui: RadioUiState, onChannels: () -> Unit, onPowerOff: () -> Unit
                 }
             }
         }
+        Spacer(Modifier.height(20.dp))
+        Box(Modifier.fillMaxWidth().padding(bottom = 12.dp), contentAlignment = Alignment.Center) {
+            ChatFab(chatUnread, onOpenChat)
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -742,6 +758,7 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
     var voxSens by remember { mutableStateOf(prefs.voxSensitivity) }
     var maxTalk by remember { mutableFloatStateOf(prefs.maxTalkSeconds.toFloat()) }
     var allowRemoteWake by remember { mutableStateOf(prefs.allowRemoteWake) }
+    var chatMuted by remember { mutableStateOf(prefs.chatMuted) }
     var server by remember { mutableStateOf(prefs.serverUrl) }
     val sliderColors = SliderDefaults.colors(thumbColor = WebGold, activeTrackColor = WebGold, inactiveTrackColor = WebMuted)
     Column(Modifier.fillMaxSize()) {
@@ -782,6 +799,9 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
                     allowRemoteWake,
                     "อนุญาตให้แอดมินสั่งเปิดวิทยุระยะไกลแม้กดปิดวิทยุไว้ (ปิดได้เมื่อออกเวร)",
                 ) { allowRemoteWake = it; RadioController.setAllowRemoteWake(it) }
+                SwitchRow("ปิดเสียงแจ้งเตือนแชท", chatMuted, "ไม่ส่งการแจ้งเตือนข้อความกลุ่มเมื่อเปิดไว้") {
+                    chatMuted = it; RadioController.setChatMuted(it)
+                }
                 SwitchRow("ธีมกลางคืน", ThemeState.night) { ThemeState.night = it; prefs.nightMode = it }
                 Text("ตัดการส่งอัตโนมัติเมื่อพูดเกิน ${maxTalk.toInt()} วินาที", Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold)
                 Slider(maxTalk, { maxTalk = it }, valueRange = 30f..300f, steps = 26,

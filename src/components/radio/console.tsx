@@ -62,6 +62,8 @@ import {
 } from "@/components/radio/panels";
 import { ProfilePanel } from "@/components/radio/profile-panel";
 import { AnnounceInbox } from "@/components/radio/announce-inbox";
+import { ChatPanel } from "@/components/radio/chat-panel";
+import { useRadioChat } from "@/hooks/use-radio-chat";
 import { fetchProfiles, setProfileBroadcaster } from "@/lib/profile-store";
 
 type View = "radio" | "channels" | "activity" | "personnel" | "profile" | "settings" | "admin";
@@ -98,6 +100,7 @@ export function RadioConsole() {
   const [view, setView] = useState<View>("radio");
   const [nightMode, setNightMode] = useState(true);
   const [showAlert, setShowAlert] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const [showLogin, setShowLogin] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [volume, setVolume] = useState(72);
@@ -192,6 +195,11 @@ export function RadioConsole() {
   }, []);
 
   const { isAdmin, setVox: applyVox, powered, connection, restoreSession } = radio;
+  const chat = useRadioChat({
+    token: radio.sessionToken,
+    identity: radio.callsign,
+    watching: chatOpen,
+  });
 
   useEffect(() => {
     if (!isAdmin && view === "admin") setView("radio");
@@ -679,7 +687,7 @@ export function RadioConsole() {
             ) : null}
           </header>
           <main
-            className={`mx-auto max-w-[1120px] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(1.5rem,env(safe-area-inset-left,0px))] sm:pr-[max(1.5rem,env(safe-area-inset-right,0px))] xl:pl-[max(2.5rem,env(safe-area-inset-left,0px))] xl:pr-[max(2.5rem,env(safe-area-inset-right,0px))] ${view === "radio" ? "pb-24 pt-3 lg:pb-10 lg:pt-8" : "pb-28 pt-6 sm:pt-8 lg:pb-10"}`}
+            className={`mx-auto max-w-[1120px] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(1.5rem,env(safe-area-inset-left,0px))] sm:pr-[max(1.5rem,env(safe-area-inset-right,0px))] xl:pl-[max(2.5rem,env(safe-area-inset-left,0px))] xl:pr-[max(2.5rem,env(safe-area-inset-right,0px))] ${view === "radio" ? "pb-36 pt-3 lg:pb-10 lg:pt-8" : "pb-28 pt-6 sm:pt-8 lg:pb-10"}`}
           >
             {needsSetup ? <SetupBanner /> : null}
             <AnnounceInbox token={radio.sessionToken} identity={radio.callsign} />
@@ -717,6 +725,8 @@ export function RadioConsole() {
                 onChannels={() => setView("channels")}
                 voxEnabled={vox.enabled}
                 onToggleVox={() => updateVox({ ...vox, enabled: !vox.enabled })}
+                chatUnread={chat.unread}
+                onOpenChat={() => setChatOpen(true)}
               />
             ) : null}
             {view === "channels" ? (
@@ -840,6 +850,19 @@ export function RadioConsole() {
           ))}
         </div>
       </nav>
+      {chatOpen && radio.sessionToken ? (
+        <ChatPanel
+          token={radio.sessionToken}
+          identity={radio.callsign}
+          admin={radio.isAdmin}
+          messages={chat.messages}
+          pinnedId={chat.pinnedId}
+          live={chat.live}
+          error={chat.error}
+          onClose={() => setChatOpen(false)}
+          onRefresh={chat.refresh}
+        />
+      ) : null}
       {showAlert ? (
         <NoticeDialog
           title="ช่องทางฉุกเฉินยังไม่พร้อม"
