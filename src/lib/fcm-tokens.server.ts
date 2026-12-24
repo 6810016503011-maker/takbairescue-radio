@@ -15,6 +15,7 @@ export type FcmTokenRecord = {
   token: string;
   callsign: string;
   allowRemoteWake: boolean;
+  chatMuted?: boolean;
   updatedAt: number;
 };
 
@@ -48,6 +49,7 @@ function parseRecord(value: unknown, fallbackCallsign = ""): FcmTokenRecord | nu
     token,
     callsign,
     allowRemoteWake: record["allowRemoteWake"] !== false,
+    chatMuted: record["chatMuted"] === true,
     updatedAt: typeof record["updatedAt"] === "number" ? record["updatedAt"] : 0,
   };
 }
@@ -74,14 +76,18 @@ export async function saveFcmToken(input: {
   callsign: string;
   token: string;
   allowRemoteWake: boolean;
+  chatMuted?: boolean;
 }): Promise<FcmTokenRecord | null> {
   const callsign = normalizeCallsign(input.callsign);
   const token = input.token.trim();
   if (!callsign || !token) return null;
+  const previous = (await readFcmToken(callsign)) ?? memoryTokens.get(callsign);
   const record: FcmTokenRecord = {
     token,
     callsign,
     allowRemoteWake: input.allowRemoteWake !== false,
+    chatMuted:
+      typeof input.chatMuted === "boolean" ? input.chatMuted : previous?.chatMuted === true,
     updatedAt: Date.now(),
   };
   if (kvReady()) {
@@ -149,5 +155,15 @@ export function tokensForWake(
     if (record.allowRemoteWake === false) return false;
     if (target === "*") return true;
     return record.callsign === target;
+  });
+}
+
+/** Chat pushes skip the sender, off-duty members, and anyone who muted chat. */
+export function tokensForChat(records: FcmTokenRecord[], sender: string): FcmTokenRecord[] {
+  return records.filter((record) => {
+    if (record.callsign === sender) return false;
+    if (record.allowRemoteWake === false) return false;
+    if (record.chatMuted === true) return false;
+    return true;
   });
 }

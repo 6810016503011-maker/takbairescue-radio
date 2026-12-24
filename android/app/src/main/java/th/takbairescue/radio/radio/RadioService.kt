@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import th.takbairescue.radio.MainActivity
 import th.takbairescue.radio.R
+import th.takbairescue.radio.core.ChatFcm
 import th.takbairescue.radio.core.ConnectionState
 import th.takbairescue.radio.core.PttArbiter
 import th.takbairescue.radio.core.channelCopy
@@ -237,6 +238,7 @@ class RadioService : Service() {
         const val CHANNEL_ALERT = "radio-alert"
         const val CHANNEL_ANNOUNCE = "radio-announce"
         const val CHANNEL_WAKE = "radio-wake"
+        const val CHANNEL_CHAT = "radio-chat"
         const val NOTIFICATION_ID = 7
         const val WAKE_NOTIFICATION_ID = 22
         const val ACTION_PTT_TOGGLE = "th.takbairescue.radio.PTT_TOGGLE"
@@ -288,6 +290,10 @@ class RadioService : Service() {
                         .build(),
                 )
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            })
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_CHAT, "แชทกลุ่ม", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "ข้อความ พิกัด และรูปหน้างานจากทีมกู้ภัย"
+                enableVibration(true)
             })
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ANNOUNCE, "ประกาศด่วน", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "ประกาศจากผู้ดูแล แม้หน้าจอปิดอยู่"
@@ -347,6 +353,28 @@ class RadioService : Service() {
                 .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
                 .build()
             runCatching { (context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_NOTIFICATION_ID, n) }
+        }
+
+        fun notifyChat(context: Context, notice: ChatFcm.Notice) {
+            createChannels(context)
+            val open = PendingIntent.getActivity(
+                context, 13,
+                Intent(context, MainActivity::class.java)
+                    .setAction(MainActivity.ACTION_OPEN_CHAT)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val n = NotificationCompat.Builder(context, CHANNEL_CHAT)
+                .setSmallIcon(R.drawable.ic_stat_radio)
+                .setContentTitle("แชท · ${notice.from}")
+                .setContentText(notice.preview)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(notice.preview))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .build()
+            runCatching { (context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(23, n) }
         }
 
         /** Boot / refused start: Android 15 blocks mic/media FGS from BOOT_COMPLETED, so ask for one tap. */

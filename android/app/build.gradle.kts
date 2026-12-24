@@ -27,8 +27,8 @@ android {
         applicationId = "th.takbairescue.radio"
         minSdk = 24
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.0.19"
+        versionCode = 21
+        versionName = "1.0.20"
         // Test hooks (server override + intent test login): debug and the emulator "check" build only.
         buildConfigField("boolean", "TEST_HOOKS", "false")
         buildConfigField("String", "DEFAULT_SERVER", "\"https://takbairescue-radio.takbairescue.workers.dev\"")

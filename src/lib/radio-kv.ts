@@ -8,9 +8,11 @@ export type KvListResult = {
   cursor?: string;
 };
 
+export type KvPutOptions = { expirationTtl?: number };
+
 export type KvLike = {
   get(key: string, typeOrOptions?: KvGetOptions): Promise<unknown>;
-  put(key: string, value: string): Promise<unknown>;
+  put(key: string, value: string, options?: KvPutOptions): Promise<unknown>;
   delete?(key: string): Promise<unknown>;
   list?(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<KvListResult>;
 };

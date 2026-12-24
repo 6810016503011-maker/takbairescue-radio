@@ -117,12 +117,52 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
         else ApiResult.Err(o?.optString("error")?.ifEmpty { null } ?: "unavailable", status)
     } catch (_: Exception) { ApiResult.Err("unavailable") }
 
+    suspend fun getChat(token: String): JSONObject? = runCatching {
+        get("$base/api/radio-chat?token=" + java.net.URLEncoder.encode(token, "UTF-8"))
+    }.getOrNull()
+
+    suspend fun postChat(token: String, body: JSONObject): ApiResult<JSONObject> {
+        body.put("token", token)
+        return try {
+            val (status, o) = post("/api/radio-chat", body)
+            if (o != null && o.optBoolean("ok")) ApiResult.Ok(o)
+            else ApiResult.Err(o?.optString("error")?.ifEmpty { null } ?: "unavailable", status)
+        } catch (_: Exception) { ApiResult.Err("unavailable") }
+    }
+
+    suspend fun postChatPhoto(token: String, dataUrl: String, note: String = ""): ApiResult<JSONObject> {
+        val body = JSONObject().put("token", token).put("dataUrl", dataUrl)
+        if (note.isNotBlank()) body.put("note", note)
+        return try {
+            val (status, o) = post("/api/radio-chat-photo", body)
+            if (o != null && o.optBoolean("ok")) ApiResult.Ok(o)
+            else ApiResult.Err(o?.optString("error")?.ifEmpty { null } ?: "unavailable", status)
+        } catch (_: Exception) { ApiResult.Err("unavailable") }
+    }
+
+    suspend fun getChatPhoto(token: String, photoId: String): ByteArray? = withContext(Dispatchers.IO) {
+        if (token.isEmpty() || photoId.isEmpty()) return@withContext null
+        val url = "$base/api/radio-chat-photo?id=" + java.net.URLEncoder.encode(photoId, "UTF-8") +
+            "&token=" + java.net.URLEncoder.encode(token, "UTF-8")
+        val req = Request.Builder().url(url)
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "image/jpeg,image/webp,image/*;q=0.8")
+            .build()
+        runCatching {
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                res.body?.bytes()
+            }
+        }.getOrNull()
+    }
+
     suspend fun registerFcm(
         liveKitToken: String,
         session: String,
         fcmToken: String,
         allowRemoteWake: Boolean,
         remove: Boolean = false,
+        chatMuted: Boolean = false,
     ): ApiResult<JSONObject> {
         val body = JSONObject()
             .put("action", "register-fcm")
@@ -130,6 +170,7 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
             .put("session", session)
             .put("fcmToken", fcmToken)
             .put("allowRemoteWake", allowRemoteWake)
+            .put("chatMuted", chatMuted)
             .put("remove", remove)
         return try {
             val (status, o) = post("/api/radio-admin", body)

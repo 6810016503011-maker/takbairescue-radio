@@ -240,11 +240,15 @@ export async function readKvJson(key: string): Promise<unknown | null> {
   }
 }
 
-export async function writeKvJson(key: string, value: unknown): Promise<boolean> {
+export async function writeKvJson(
+  key: string,
+  value: unknown,
+  options?: { expirationTtl?: number },
+): Promise<boolean> {
   const kv = kvNamespaceFromContext(requestBlobsContext);
   if (!kv) return false;
   try {
-    await kv.put(key, JSON.stringify(value));
+    await kv.put(key, JSON.stringify(value), options);
     lastKvWriteError = null;
     return true;
   } catch (error) {

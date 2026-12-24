@@ -19,7 +19,7 @@ export const SECURITY_HEADERS: Record<string, string> = {
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
-  "Permissions-Policy": "microphone=(self), camera=(), geolocation=(self), payment=()",
+  "Permissions-Policy": "microphone=(self), camera=(self), geolocation=(self), payment=()",
 };
 
 export function applySecurityHeaders(response: Response, request?: Request): Response {

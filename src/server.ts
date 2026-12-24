@@ -9,6 +9,7 @@ import { probeLiveKitFromServer } from "./lib/radio-link-status.server";
 import { applySecurityHeaders } from "./lib/security-headers";
 import { isAppDownloadPath, serveAppDownload } from "./lib/app-download";
 import { RadioRoom } from "./lib/radio-room.do";
+import { handleChatWebSocket } from "./lib/radio-chat.server";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -67,6 +68,20 @@ export default {
     }
     applyWorkerEnvBindings(env);
     setRequestPlatformContext(env ?? ctx);
+    if (new URL(request.url).pathname === "/api/radio-chat-ws") {
+      try {
+        return applySecurityHeaders(await handleChatWebSocket(request), request);
+      } catch (error) {
+        console.error("chat websocket failed", error);
+        return applySecurityHeaders(
+          new Response(JSON.stringify({ ok: false, error: "unavailable" }), {
+            status: 503,
+            headers: { "content-type": "application/json; charset=utf-8" },
+          }),
+          request,
+        );
+      }
+    }
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
