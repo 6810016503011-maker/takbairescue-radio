@@ -180,6 +180,12 @@ async function appendHistory(entry: DispatchHistoryEntry): Promise<void> {
   await saveState(state);
 }
 
+export async function publishRoomAnnouncement(
+  announcement: DispatchAnnouncement,
+): Promise<DispatchAnnouncement> {
+  return addAnnouncement(announcement);
+}
+
 async function addAnnouncement(announcement: DispatchAnnouncement): Promise<DispatchAnnouncement> {
   const state = await loadState();
   state.announcements = [announcement, ...state.announcements].slice(0, DISPATCH_ANNOUNCE_LIMIT);

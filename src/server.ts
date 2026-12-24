@@ -10,6 +10,8 @@ import { applySecurityHeaders } from "./lib/security-headers";
 import { isAppDownloadPath, serveAppDownload } from "./lib/app-download";
 import { RadioRoom } from "./lib/radio-room.do";
 import { handleChatWebSocket } from "./lib/radio-chat.server";
+import { setAiRuntime } from "./lib/ai-bindings.server";
+import { runAutoHealer } from "./lib/ai-healer.server";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -68,6 +70,10 @@ export default {
     }
     applyWorkerEnvBindings(env);
     setRequestPlatformContext(env ?? ctx);
+    setAiRuntime({
+      ai: env,
+      waitUntil: (ctx as { waitUntil?: (p: Promise<unknown>) => void } | null)?.waitUntil?.bind(ctx) ?? null,
+    });
     if (new URL(request.url).pathname === "/api/radio-chat-ws") {
       try {
         return applySecurityHeaders(await handleChatWebSocket(request), request);
@@ -100,11 +106,13 @@ export default {
   async scheduled(_event: unknown, env: unknown, ctx: { waitUntil: (p: Promise<unknown>) => void }) {
     applyWorkerEnvBindings(env);
     setRequestPlatformContext(env);
+    setAiRuntime({ ai: env, waitUntil: ctx.waitUntil.bind(ctx) });
     ctx.waitUntil(
       (async () => {
         const state = await getRadioRepository().read();
         const config = resolveEffectiveConfig(state);
         await probeLiveKitFromServer(config);
+        await runAutoHealer();
       })().catch((error) => console.error("scheduled livekit probe failed", error)),
     );
   },

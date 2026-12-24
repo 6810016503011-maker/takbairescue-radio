@@ -19,6 +19,10 @@ data class ChatUiState(
     val watching: Boolean = false,
     val error: String? = null,
     val openRequested: Boolean = false,
+    val members: List<String> = emptyList(),
+    val aiMuted: Boolean = false,
+    val aiThinking: Boolean = false,
+    val aiRequestId: String? = null,
 )
 
 object ChatStore {
@@ -74,7 +78,16 @@ object ChatStore {
                 val me = RadioController.ui.value.callsign
                 snap.messages.count { it.at > seenAt && it.from != me }
             }
-            current.copy(messages = snap.messages, pinnedId = snap.pinnedId, unread = unread, error = null)
+            current.copy(
+                messages = snap.messages,
+                pinnedId = snap.pinnedId,
+                unread = unread,
+                error = null,
+                members = snap.members,
+                aiMuted = snap.aiMuted,
+                aiThinking = snap.aiThinking,
+                aiRequestId = snap.aiRequestId,
+            )
         }
     }
 
@@ -100,6 +113,10 @@ object ChatStore {
         if (!id.isNullOrBlank()) body.put("id", id)
         return send(body)
     }
+
+    suspend fun stopAi(): String? = send(JSONObject().put("action", "stop-ai").put("requestId", _ui.value.aiRequestId ?: ""))
+
+    suspend fun setAiMuted(muted: Boolean): String? = send(JSONObject().put("action", if (muted) "mute-ai" else "unmute-ai"))
 
     private suspend fun send(body: JSONObject): String? {
         val token = RadioController.liveToken()

@@ -8,9 +8,23 @@ type ChatState = {
   unread: number;
   live: boolean;
   error: string | null;
+  members: string[];
+  aiMuted: boolean;
+  aiThinking: boolean;
+  aiRequestId: string | null;
 };
 
-const empty: ChatState = { messages: [], pinnedId: null, unread: 0, live: false, error: null };
+const empty: ChatState = {
+  messages: [],
+  pinnedId: null,
+  unread: 0,
+  live: false,
+  error: null,
+  members: [],
+  aiMuted: false,
+  aiThinking: false,
+  aiRequestId: null,
+};
 
 export function useRadioChat(input: {
   token: string;
@@ -35,7 +49,7 @@ export function useRadioChat(input: {
         } else if (last && last.from !== identity && lastAt > seenAt.current) {
           unread = messages.filter((item) => item.at > seenAt.current && item.from !== identity).length;
         }
-        return { messages, pinnedId, unread, live: current.live, error: null };
+        return { ...current, messages, pinnedId, unread, live: current.live, error: null };
       });
     },
     [identity],
@@ -52,12 +66,23 @@ export function useRadioChat(input: {
         messages?: ChatMessage[];
         pinnedId?: string | null;
         error?: string;
+        members?: string[];
+        aiMuted?: boolean;
+        aiThinking?: boolean;
+        aiRequestId?: string | null;
       };
       if (!response.ok || !body.ok || !Array.isArray(body.messages)) {
         setState((current) => ({ ...current, error: body.error ?? "unavailable" }));
         return;
       }
       applyHistory(body.messages, body.pinnedId ?? null, watching.current);
+      setState((current) => ({
+        ...current,
+        members: Array.isArray(body.members) ? body.members : current.members,
+        aiMuted: body.aiMuted === true,
+        aiThinking: body.aiThinking === true,
+        aiRequestId: body.aiRequestId ?? null,
+      }));
     } catch {
       setState((current) => ({ ...current, error: "unavailable" }));
     }

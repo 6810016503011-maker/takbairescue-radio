@@ -14,11 +14,16 @@ data class ChatMessage(
     val accuracy: Double? = null,
     val note: String? = null,
     val photoId: String? = null,
+    val ai: Boolean = false,
 )
 
 data class ChatSnapshot(
     val messages: List<ChatMessage> = emptyList(),
     val pinnedId: String? = null,
+    val members: List<String> = emptyList(),
+    val aiMuted: Boolean = false,
+    val aiThinking: Boolean = false,
+    val aiRequestId: String? = null,
 )
 
 object ChatModels {
@@ -33,7 +38,21 @@ object ChatModels {
     fun parseSnapshot(body: JSONObject?): ChatSnapshot {
         if (body == null || !body.optBoolean("ok")) return ChatSnapshot()
         val pinned = body.optString("pinnedId").ifBlank { null }
-        return ChatSnapshot(parseMessages(body.optJSONArray("messages")), pinned)
+        val members = buildList {
+            val arr = body.optJSONArray("members")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val name = arr.optString(i).trim()
+                if (name.isNotEmpty()) add(name)
+            }
+        }
+        return ChatSnapshot(
+            parseMessages(body.optJSONArray("messages")),
+            pinned,
+            members,
+            body.optBoolean("aiMuted"),
+            body.optBoolean("aiThinking"),
+            body.optString("aiRequestId").ifBlank { null },
+        )
     }
 
     fun parseMessages(array: JSONArray?): List<ChatMessage> {
@@ -64,6 +83,18 @@ object ChatModels {
             accuracy = if (o.has("accuracy")) o.optDouble("accuracy") else null,
             note = o.optString("note").ifBlank { null },
             photoId = o.optString("photoId").ifBlank { null },
+            ai = o.optBoolean("ai") || from == "TAKBAIRESCUE AI",
         )
     }
+
+    fun mentionQuery(text: String): String? {
+        val match = Regex("""(?:^|\s)@([^\s@]*)$""").find(text) ?: return null
+        return match.groupValues[1]
+    }
+
+    fun insertMention(text: String, name: String): String =
+        text.replace(Regex("""(?:^|\s)@([^\s@]*)$""")) { result ->
+            val prefix = if (result.value.startsWith("@")) "" else result.value.take(1)
+            "$prefix@$name "
+        }
 }

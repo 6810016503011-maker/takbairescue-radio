@@ -22,6 +22,27 @@ class FloatingPttRulesTest {
         assertFalse(FloatingPttRules.shouldShow(true, false, true, true, true))
         assertFalse(FloatingPttRules.shouldShow(true, false, true, false, false))
         assertFalse(FloatingPttRules.shouldShow(false, false, true, false, true))
+        assertFalse(FloatingPttRules.shouldShow(true, false, true, false, true, appInForeground = true))
+        assertTrue(FloatingPttRules.shouldShow(true, false, true, false, true, appInForeground = false))
+        assertTrue(FloatingPttRules.autoEnableAfterPermission(true, userDisabled = false, currentlyEnabled = false))
+        assertFalse(FloatingPttRules.autoEnableAfterPermission(true, userDisabled = true, currentlyEnabled = false))
+        assertTrue(FloatingPttRules.autoEnableAfterPermission(true, userDisabled = true, currentlyEnabled = true))
+        assertFalse(FloatingPttRules.hiddenAfterReturningToApp(temporaryHidden = true, appInForeground = true))
+        assertTrue(FloatingPttRules.hiddenAfterReturningToApp(temporaryHidden = true, appInForeground = false))
+        val hiddenThisSession = FloatingPttRules.hiddenAfterReturningToApp(true, appInForeground = false)
+        assertFalse(
+            FloatingPttRules.shouldShow(
+                enabled = true, hidden = hiddenThisSession,
+                wantOn = true, remoteOff = false, canDrawOverlays = true, appInForeground = false,
+            ),
+        )
+        val hiddenAfterReopen = FloatingPttRules.hiddenAfterReturningToApp(true, appInForeground = true)
+        assertTrue(
+            FloatingPttRules.shouldShow(
+                enabled = true, hidden = hiddenAfterReopen,
+                wantOn = true, remoteOff = false, canDrawOverlays = true, appInForeground = false,
+            ),
+        )
     }
 
     @Test fun `notification restore appears only when enabled but temporarily hidden`() {
@@ -90,6 +111,49 @@ class FloatingPttRulesTest {
         assertNotNull(layout.pill)
         assertEquals("ตากใบ 01", FloatingPttRules.speakerLabel(" ตากใบ 01 "))
         assertNull(FloatingPttRules.speakerLabel("  "))
+    }
+
+    @Test fun `shield keeps the official 169 by 256 aspect and is never a square`() {
+        val height = FloatingPttRules.shieldPx(OverlaySize.MEDIUM, minimized = false, density = 2f)
+        val width = FloatingPttRules.shieldWidthPx(OverlaySize.MEDIUM, minimized = false, density = 2f)
+        assertTrue(width < height)
+        assertEquals(169f / 256f, width.toFloat() / height.toFloat(), 0.02f)
+        val dest = FloatingPttRules.fitCenterDest(169, 256, 0f, 0f, 100f, 100f)
+        val destW = dest[2] - dest[0]
+        val destH = dest[3] - dest[1]
+        assertEquals(169f / 256f, destW / destH, 0.01f)
+        assertTrue(destH <= 100.01f)
+        val layout = FloatingPttRules.layout(
+            density = 2f, size = OverlaySize.LARGE, minimized = false,
+            clusterOpen = false, settingsOpen = false, visual = OverlayVisual.IDLE,
+            speaker = null, clusterOnLeft = false,
+        )
+        assertTrue(layout.shield.width < layout.shield.height)
+    }
+
+    @Test fun `opening or closing the cluster keeps the shield screen origin still`() {
+        val collapsed = FloatingPttRules.layout(
+            density = 2f, size = OverlaySize.MEDIUM, minimized = false,
+            clusterOpen = false, settingsOpen = false, visual = OverlayVisual.IDLE,
+            speaker = null, clusterOnLeft = false,
+        )
+        val shieldX = 820
+        val shieldY = 540
+        val expanded = FloatingPttRules.layout(
+            density = 2f, size = OverlaySize.MEDIUM, minimized = false,
+            clusterOpen = true, settingsOpen = true, visual = OverlayVisual.IDLE,
+            speaker = null, clusterOnLeft = true,
+        )
+        val origin = FloatingPttRules.windowOriginForShield(shieldX, shieldY, expanded)
+        val restored = FloatingPttRules.shieldOriginFromWindow(origin.first, origin.second, expanded)
+        assertEquals(shieldX, restored.first)
+        assertEquals(shieldY, restored.second)
+        val closedOrigin = FloatingPttRules.windowOriginForShield(shieldX, shieldY, collapsed)
+        val closedShield = FloatingPttRules.shieldOriginFromWindow(closedOrigin.first, closedOrigin.second, collapsed)
+        assertEquals(shieldX, closedShield.first)
+        assertEquals(shieldY, closedShield.second)
+        assertTrue(FloatingPttRules.clusterOnLeft(900, 1080))
+        assertFalse(FloatingPttRules.clusterOnLeft(80, 1080))
     }
 
     @Test fun `opacity slider maps left to 40 and right to 100`() {

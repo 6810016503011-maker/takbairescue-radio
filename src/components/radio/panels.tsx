@@ -36,6 +36,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ChatFab } from "@/components/radio/chat-fab";
+import { AdminAiPanel } from "@/components/radio/admin-ai-panel";
 import { DispatchCenter, type DispatchCenterProps } from "@/components/radio/dispatch-center";
 import { ReadinessPanel } from "@/components/radio/readiness-panel";
 import { ReplayDock } from "@/components/radio/replay-dock";
@@ -319,14 +320,19 @@ export function RadioPanel({
           onChannels={onChannels}
         />
         <div className="grid lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="p-5 sm:p-7">
+          <div className="relative p-5 sm:p-7">
+            {token && onOpenChat ? (
+              <div className="absolute right-3 top-3 z-10 sm:right-4 sm:top-4">
+                <ChatFab unread={chatUnread} onClick={onOpenChat} />
+              </div>
+            ) : null}
             <div className="mt-1 flex flex-col items-center">
               <Button
                 type="button"
                 variant="ghost"
                 aria-pressed={voxEnabled}
                 aria-label={voxEnabled ? "ปิดพูดอัตโนมัติ" : "เปิดพูดอัตโนมัติ"}
-                className="mb-3 h-10 rounded-full px-3 text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
+                className="mb-3 h-10 rounded-full px-3 pr-16 text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground sm:pr-3"
                 onClick={onToggleVox}
               >
                 <Mic aria-hidden="true" />
@@ -386,11 +392,6 @@ export function RadioPanel({
                 <LockKeyhole aria-hidden="true" />
                 {powered ? "ปิดวิทยุ" : "เข้าสู่ระบบวิทยุ"}
               </Button>
-              {token && onOpenChat ? (
-                <div className="mt-5 flex justify-center lg:hidden">
-                  <ChatFab unread={chatUnread} onClick={onOpenChat} />
-                </div>
-              ) : null}
               <p className="mt-3 flex items-center gap-2 text-center text-sm font-semibold text-primary-foreground/80 lg:mt-4">
                 <LockKeyhole className="size-4" aria-hidden="true" />
                 {ready
@@ -440,11 +441,6 @@ export function RadioPanel({
               <LockKeyhole aria-hidden="true" />
               {powered ? "ปิดวิทยุ" : "เข้าสู่ระบบวิทยุ"}
             </Button>
-            {token && onOpenChat ? (
-              <div className="mt-5 flex justify-center">
-                <ChatFab unread={chatUnread} onClick={onOpenChat} />
-              </div>
-            ) : null}
             {powered ? (
               <Button
                 type="button"
@@ -1304,6 +1300,7 @@ export function AdminPanel({ adminToken }: { adminToken: string }) {
   return (
     <div className="space-y-6">
       <PageIntro title="ศูนย์ผู้ดูแล" subtitle="ดูคนในห้อง ประวัติการพูด และระงับชื่อเรียก" />
+      <AdminAiPanel token={adminToken} pin={pin} />
       <GlassPanel className="p-5 sm:p-6" label="เตะและระงับชื่อเรียก">
         {adminToken ? (
           <p className="mb-3 text-sm font-semibold text-status-good">

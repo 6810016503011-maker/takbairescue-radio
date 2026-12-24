@@ -4,6 +4,7 @@ import { Camera, MapPin, Pin, Send, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { compressChatPhoto } from "@/lib/chat-photo";
 import { mapsUrl, type ChatMessage } from "@/lib/radio-chat";
+import { insertMention, mentionQueryAtCursor, splitMentionParts } from "@/lib/chat-mentions";
 
 type ChatPanelProps = {
   token: string;
@@ -13,6 +14,10 @@ type ChatPanelProps = {
   pinnedId: string | null;
   live: boolean;
   error: string | null;
+  members?: string[];
+  aiMuted?: boolean;
+  aiThinking?: boolean;
+  aiRequestId?: string | null;
   onClose: () => void;
   onRefresh: () => Promise<void>;
 };
@@ -25,6 +30,10 @@ export function ChatPanel({
   pinnedId,
   live,
   error,
+  members = [],
+  aiMuted = false,
+  aiThinking = false,
+  aiRequestId = null,
   onClose,
   onRefresh,
 }: ChatPanelProps) {
@@ -33,8 +42,16 @@ export function ChatPanel({
   const [status, setStatus] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const pinned = messages.find((item) => item.id === pinnedId) ?? null;
+  const mentionQuery = mentionQueryAtCursor(text, inputRef.current?.selectionStart ?? text.length);
+  const mentionChoices =
+    mentionQuery == null
+      ? []
+      : ["AI", ...members.filter((name) => name !== identity)].filter((name) =>
+          name.toLocaleLowerCase("th").includes(mentionQuery.toLocaleLowerCase("th")),
+        );
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -149,9 +166,22 @@ export function ChatPanel({
               {live ? "เชื่อมต่อสด · วิทยุยังเปิดฟังอยู่" : "กำลังซิงค์ข้อความ · วิทยุยังเปิดฟังอยู่"}
             </p>
           </div>
-          <Button type="button" variant="ghost" size="icon" aria-label="ปิดแชท" onClick={onClose}>
-            <X />
-          </Button>
+          <div className="flex items-center gap-1">
+            {admin ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 px-2 text-xs"
+                onClick={() => void post({ action: aiMuted ? "unmute-ai" : "mute-ai" })}
+              >
+                {aiMuted ? "เปิด @AI" : "ปิด @AI"}
+              </Button>
+            ) : null}
+            <Button type="button" variant="ghost" size="icon" aria-label="ปิดแชท" onClick={onClose}>
+              <X />
+            </Button>
+          </div>
         </header>
         {pinned ? (
           <div className="border-b border-border bg-primary/10 px-4 py-2 text-sm">
@@ -168,13 +198,25 @@ export function ChatPanel({
             messages.map((item) => (
               <article
                 key={item.id}
-                className={`chat-bubble ${item.from === identity ? "chat-bubble-mine" : ""}`}
+                className={`chat-bubble ${item.from === identity ? "chat-bubble-mine" : ""} ${item.ai || item.from === "TAKBAIRESCUE AI" ? "chat-bubble-ai" : ""}`}
               >
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="text-xs font-semibold">{item.from}</p>
                   <time className="text-[11px] text-muted-foreground">{formatLocalTime(item.at)}</time>
                 </div>
-                {item.kind === "text" ? <p className="mt-1 whitespace-pre-wrap break-words">{item.text}</p> : null}
+                {item.kind === "text" ? (
+                  <p className="mt-1 whitespace-pre-wrap break-words">
+                    {splitMentionParts(item.text ?? "").map((part, index) =>
+                      part.mention ? (
+                        <mark key={`${item.id}-${index}`} className="chat-mention">
+                          {part.text}
+                        </mark>
+                      ) : (
+                        <span key={`${item.id}-${index}`}>{part.text}</span>
+                      ),
+                    )}
+                  </p>
+                ) : null}
                 {item.kind === "location" && item.lat != null && item.lng != null ? (
                   <a
                     className="chat-maps"
@@ -254,6 +296,35 @@ export function ChatPanel({
             {status ?? "โหลดแชทไม่สำเร็จ"}
           </p>
         ) : null}
+        {aiThinking ? (
+          <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2 text-sm">
+            <span>TAKBAIRESCUE AI กำลังตอบ…</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void post({ action: "stop-ai", requestId: aiRequestId })}
+            >
+              หยุด AI
+            </Button>
+          </div>
+        ) : null}
+        {mentionChoices.length > 0 ? (
+          <div className="chat-mention-picker">
+            {mentionChoices.map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  const next = insertMention(text, name, inputRef.current?.selectionStart ?? text.length);
+                  setText(next.text);
+                }}
+              >
+                @{name}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <form
           className="chat-sheet-input"
           onSubmit={(event) => {
@@ -290,9 +361,10 @@ export function ChatPanel({
             ส่งรูป
           </Button>
           <input
+            ref={inputRef}
             value={text}
             onChange={(event) => setText(event.target.value.slice(0, 1000))}
-            placeholder="พิมพ์ข้อความ…"
+            placeholder="พิมพ์ข้อความ… ใช้ @ เพื่อเรียก AI หรือสมาชิก"
             className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-background px-3 text-sm"
             maxLength={1000}
           />

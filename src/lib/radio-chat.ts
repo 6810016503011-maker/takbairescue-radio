@@ -24,6 +24,7 @@ export type ChatMessage = {
   note?: string;
   photoId?: string;
   photoMime?: "image/jpeg" | "image/webp";
+  ai?: boolean;
 };
 
 export type ChatHistory = {
@@ -94,6 +95,7 @@ export function parseChatMessage(value: unknown): ChatMessage | null {
     message.photoId = photoId;
     message.photoMime = record["photoMime"] === "image/webp" ? "image/webp" : "image/jpeg";
   }
+  if (record["ai"] === true) message.ai = true;
   return message;
 }
 

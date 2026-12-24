@@ -207,6 +207,36 @@
   border-color: color-mix(in oklab, var(--primary) 40%, var(--border));
 }
 
+.chat-bubble-ai {
+  border-color: color-mix(in oklab, #2f80ff 45%, var(--border));
+  background: color-mix(in oklab, #2f80ff 10%, var(--card));
+}
+
+.chat-mention {
+  border-radius: 0.35rem;
+  background: color-mix(in oklab, #2f80ff 22%, transparent);
+  color: inherit;
+  padding: 0 0.15rem;
+}
+
+.chat-mention-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.45rem 0.8rem;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+
+.chat-mention-picker button {
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  padding: 0.25rem 0.7rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
 .chat-maps {
   display: flex;
   align-items: center;
