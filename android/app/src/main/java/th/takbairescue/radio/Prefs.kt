@@ -105,6 +105,39 @@ class Prefs(context: Context) {
         get() = p.getBoolean("chatMuted", false)
         set(v) { p.edit().putBoolean("chatMuted", v).commit() }
 
+    /** Floating PTT overlay (ระบบปุ่มกดวิทยุลอย). Off until the volunteer turns it on. */
+    var overlayEnabled: Boolean
+        get() = p.getBoolean("overlayEnabled", false)
+        set(v) { p.edit().putBoolean("overlayEnabled", v).commit() }
+
+    var overlayPendingEnable: Boolean
+        get() = p.getBoolean("overlayPendingEnable", false)
+        set(v) { p.edit().putBoolean("overlayPendingEnable", v).commit() }
+
+    var overlayHidden: Boolean
+        get() = p.getBoolean("overlayHidden", false)
+        set(v) { p.edit().putBoolean("overlayHidden", v).commit() }
+
+    var overlayMinimized: Boolean
+        get() = p.getBoolean("overlayMinimized", false)
+        set(v) { p.edit().putBoolean("overlayMinimized", v).apply() }
+
+    var overlaySize: String
+        get() = p.getString("overlaySize", "medium") ?: "medium"
+        set(v) = p.edit().putString("overlaySize", v).apply()
+
+    var overlayOpacity: Int
+        get() = p.getInt("overlayOpacity", 88)
+        set(v) = p.edit().putInt("overlayOpacity", v.coerceIn(40, 100)).apply()
+
+    var overlayX: Int
+        get() = p.getInt("overlayX", Int.MIN_VALUE)
+        set(v) = p.edit().putInt("overlayX", v).apply()
+
+    var overlayY: Int
+        get() = p.getInt("overlayY", Int.MIN_VALUE)
+        set(v) = p.edit().putInt("overlayY", v).apply()
+
     var fcmToken: String
         get() = p.getString("fcmToken", "") ?: ""
         set(v) = p.edit().putString("fcmToken", v).apply()

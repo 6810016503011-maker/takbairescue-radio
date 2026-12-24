@@ -114,6 +114,13 @@ fun RadioApp(activity: MainActivity) {
         LaunchedEffect(chatUi.openRequested) {
             if (chatUi.openRequested && RadioController.prefs.session.isNotEmpty()) screen = Screen.CHAT
         }
+        val openFloatingSettings by activity.openFloatingSettings
+        LaunchedEffect(openFloatingSettings) {
+            if (openFloatingSettings) {
+                screen = Screen.SETTINGS
+                activity.openFloatingSettings.value = false
+            }
+        }
         BackHandler(enabled = screen in setOf(Screen.CHANNELS, Screen.LOG, Screen.MEMBERS, Screen.PROFILE, Screen.SETTINGS, Screen.PTT, Screen.ADMIN, Screen.CHAT)) {
             screen = if (screen == Screen.PTT || screen == Screen.ADMIN) Screen.SETTINGS else Screen.RADIO
         }
@@ -807,6 +814,8 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
                 Slider(maxTalk, { maxTalk = it }, valueRange = 30f..300f, steps = 26,
                     onValueChangeFinished = { RadioController.setMaxTalk(maxTalk.toInt()) }, colors = sliderColors)
             }
+            Spacer(Modifier.height(14.dp))
+            FloatingPttSettingsBlock()
             Spacer(Modifier.height(14.dp))
             WebPanel {
                 SettingsLink(Icons.Default.Person, "โปรไฟล์ของฉัน", "รูป ชื่อเรียก และข้อมูลฉุกเฉิน") { open(Screen.PROFILE) }

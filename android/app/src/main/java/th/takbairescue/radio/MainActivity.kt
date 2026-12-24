@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import th.takbairescue.radio.overlay.FloatingPttController
 import th.takbairescue.radio.ptt.PttKeys
 import th.takbairescue.radio.net.PowerCommand
 import th.takbairescue.radio.radio.RadioController
@@ -24,6 +25,7 @@ import th.takbairescue.radio.ui.RadioApp
 
 class MainActivity : ComponentActivity() {
     val confirmOff = mutableStateOf(false)
+    val openFloatingSettings = mutableStateOf(false)
     private var permissionCallback: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permissionCallback?.invoke(); permissionCallback = null
@@ -97,6 +99,8 @@ class MainActivity : ComponentActivity() {
                 RadioController.applyRemotePower(PowerCommand(id, true, System.currentTimeMillis()))
             }
             ACTION_OPEN_CHAT -> th.takbairescue.radio.radio.ChatStore.requestOpen()
+            ACTION_OPEN_FLOATING_SETTINGS -> openFloatingSettings.value = true
+            ACTION_SHOW_FLOATING_PTT -> FloatingPttController.showFromNotification(this)
         }
     }
 
@@ -113,6 +117,7 @@ class MainActivity : ComponentActivity() {
         if (RadioService.running) RadioService.syncForegroundTypes()
         else if (RadioController.prefs.wantOn) RadioService.start(this)
         resumeRadioIfNeeded()
+        FloatingPttController.onAppResume(this)
     }
 
     override fun onPause() {
@@ -155,6 +160,8 @@ class MainActivity : ComponentActivity() {
         const val ACTION_POWER_ON = "th.takbairescue.radio.POWER_ON"
         const val ACTION_REMOTE_WAKE = "th.takbairescue.radio.REMOTE_WAKE"
         const val ACTION_OPEN_CHAT = "th.takbairescue.radio.OPEN_CHAT"
+        const val ACTION_OPEN_FLOATING_SETTINGS = "th.takbairescue.radio.OPEN_FLOATING_SETTINGS"
+        const val ACTION_SHOW_FLOATING_PTT = "th.takbairescue.radio.SHOW_FLOATING_PTT"
         const val EXTRA_REMOTE_WAKE_ID = "remote_wake_id"
     }
 }

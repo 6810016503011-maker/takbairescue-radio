@@ -35,6 +35,7 @@ import th.takbairescue.radio.core.ConnectionState
 import th.takbairescue.radio.core.PttArbiter
 import th.takbairescue.radio.core.channelCopy
 import th.takbairescue.radio.CrashLog
+import th.takbairescue.radio.overlay.FloatingPttController
 import th.takbairescue.radio.ptt.HardwareInputs
 
 /**
@@ -66,6 +67,7 @@ class RadioService : Service() {
             ACTION_PTT_TOGGLE -> { RadioController.pttDown("notification", PttArbiter.Mode.TOGGLE); return START_STICKY }
             ACTION_STOP -> { stopRadioService(); return START_NOT_STICKY }
             ACTION_RELOAD_INPUTS -> { inputs?.stop(); inputs = HardwareInputs(this).also { it.start() }; return START_STICKY }
+            ACTION_SHOW_OVERLAY -> { FloatingPttController.showFromNotification(this); return START_STICKY }
         }
         val background = intent == null || intent.getBooleanExtra(EXTRA_BACKGROUND, false)
         goForeground(background)
@@ -75,8 +77,12 @@ class RadioService : Service() {
         watchNetwork()
         if (inputs == null) inputs = HardwareInputs(this).also { it.start() }
         if (notifyJob == null) notifyJob = RadioController.scope.launch {
-            RadioController.ui.map { notificationKey(it) }.distinctUntilChanged().collect { updateNotification() }
+            RadioController.ui.map { notificationKey(it) }.distinctUntilChanged().collect {
+                updateNotification()
+                FloatingPttController.sync(this@RadioService)
+            }
         }
+        FloatingPttController.sync(this)
         // Sticky restart after the process was killed: resume listening on our own.
         if (background && RadioController.prefs.wantOn && !RadioController.ui.value.linkUp && !RadioController.ui.value.powered) {
             RadioController.powerOn(fromUser = false)
@@ -160,7 +166,8 @@ class RadioService : Service() {
     }
 
     private fun notificationKey(s: RadioUiState) = listOf(s.connection, s.transmitting, s.activeSpeaker, s.channel,
-        s.remoteOff, s.reconnectAttempt, s.wantOn, s.busyMessage)
+        s.remoteOff, s.reconnectAttempt, s.wantOn, s.busyMessage,
+        RadioController.prefs.overlayEnabled, RadioController.prefs.overlayHidden)
 
     private fun updateNotification() {
         if (!running) return
@@ -196,6 +203,15 @@ class RadioService : Service() {
             .setContentIntent(open)
             .addAction(0, if (s.transmitting) "หยุดส่ง" else "กดพูด (แตะสลับ)", toggle)
             .addAction(0, "ปิดวิทยุ", off)
+            .also { builder ->
+                if (FloatingPttController.notificationRestoreVisible()) {
+                    val show = PendingIntent.getService(
+                        this, 4, Intent(this, RadioService::class.java).setAction(ACTION_SHOW_OVERLAY),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    )
+                    builder.addAction(0, "แสดงปุ่มลอย", show)
+                }
+            }
             .build()
     }
 
@@ -214,6 +230,7 @@ class RadioService : Service() {
     private fun stopRadioService() {
         running = false
         micActive = false
+        FloatingPttController.sync(this)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -229,6 +246,7 @@ class RadioService : Service() {
         mediaHold?.stop(); mediaHold = null
         if (RadioController.prefs.wantOn) WatchdogReceiver.schedule(this)
         if (instance === this) instance = null
+        FloatingPttController.sync(this)
         super.onDestroy()
     }
 
@@ -244,11 +262,13 @@ class RadioService : Service() {
         const val ACTION_PTT_TOGGLE = "th.takbairescue.radio.PTT_TOGGLE"
         const val ACTION_STOP = "th.takbairescue.radio.STOP"
         const val ACTION_RELOAD_INPUTS = "th.takbairescue.radio.RELOAD_INPUTS"
+        const val ACTION_SHOW_OVERLAY = "th.takbairescue.radio.SHOW_OVERLAY"
         const val EXTRA_BACKGROUND = "background"
         @Volatile var running = false
             private set
         @Volatile private var instance: RadioService? = null
         fun syncForegroundTypes() { instance?.syncForegroundTypes() }
+        fun refreshNotification() { instance?.updateNotification() }
         /** False after a background (boot / sticky) start until the user opens the app once. */
         @Volatile var micActive = false
             private set
