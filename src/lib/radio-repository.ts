@@ -69,6 +69,10 @@ export function setRequestPlatformContext(context: unknown): void {
   requestBlobsContext = context;
 }
 
+export function getRequestPlatformContext(): unknown {
+  return requestBlobsContext;
+}
+
 /** @deprecated Use setRequestPlatformContext. Kept for the Netlify-era name. */
 export const setRequestBlobsContext = setRequestPlatformContext;
 
@@ -219,6 +223,7 @@ function normalizeState(value: unknown): RadioState {
     sessions: record.sessions ?? {},
     floor: record.floor ?? null,
     sharedCodeEnabled: record.sharedCodeEnabled !== false,
+    ...(record.control && typeof record.control === "object" ? { control: record.control } : {}),
   };
 }
 

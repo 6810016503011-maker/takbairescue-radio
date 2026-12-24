@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">TAKBAIRESCUEPOC</string>
+    <string name="accessibility_description">ให้ปุ่ม PTT จากคีย์บอร์ด/ปุ่มบลูทูธ/USB ที่คุณตั้งไว้ใช้ได้ตอนแอปอยู่เบื้องหลังหรือจอดับ บริการนี้ดูเฉพาะการกดปุ่ม และดักเฉพาะปุ่มที่ตั้งเป็น PTT เท่านั้น ไม่อ่านข้อความบนหน้าจอ</string>
+    <string name="accessibility_summary">ปุ่ม PTT ตอนจอดับ</string>
+</resources>

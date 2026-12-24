@@ -7,7 +7,12 @@ import {
 } from "@/lib/api-response";
 import { issueBackupTicket } from "@/lib/backup-ticket.server";
 import { clientIp, consumeRateLimit } from "@/lib/rate-limit";
-import { runAdminAction, roomGatewayFor, verifyParticipantToken } from "@/lib/radio-admin.server";
+import {
+  latestControl,
+  runAdminAction,
+  roomGatewayFor,
+  verifyParticipantToken,
+} from "@/lib/radio-admin.server";
 import {
   authenticateOperator,
   dropSession,
@@ -249,7 +254,7 @@ export async function handleRadioToken(request: Request): Promise<Response> {
     }
     return jsonResponse({ ok: false, error: result.error }, result.status);
   }
-  return jsonResponse(publicLogin(result), 200, {
+  return jsonResponse(await loginPayload(result), 200, {
     "set-cookie": sessionCookie(result.session, request, Math.floor(SESSION_TTL_MS / 1000)),
   });
 }
@@ -273,7 +278,7 @@ export async function handleRadioSession(request: Request): Promise<Response> {
       "set-cookie": sessionCookie("", request, 0),
     });
   }
-  return jsonResponse(publicLogin(result), 200, {
+  return jsonResponse(await loginPayload(result), 200, {
     "set-cookie": sessionCookie(result.session, request, Math.floor(SESSION_TTL_MS / 1000)),
   });
 }
@@ -378,6 +383,19 @@ function publicLogin(result: {
     admin: result.admin,
     session: result.session,
   };
+}
+
+async function loginPayload(result: {
+  token: string;
+  url: string;
+  room: string;
+  identity: string;
+  role: string;
+  admin: boolean;
+  session: string;
+}) {
+  const state = await getRadioRepository().read();
+  return { ...publicLogin(result), control: latestControl(state, result.identity) };
 }
 
 function stringField(record: Record<string, unknown>, key: string): string {

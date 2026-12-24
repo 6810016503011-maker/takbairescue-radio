@@ -98,6 +98,20 @@ describe("BackupRoomCore", () => {
     room.onControl(from, { type: "loc", lat: 6.4, lng: 101.8 });
     expect(to.last("loc")).toEqual(expect.objectContaining({ type: "loc", identity: "อาสาลี", lat: 6.4, lng: 101.8 }));
   });
+
+  it("broadcasts a server power command to one callsign or every phone", () => {
+    const room = new BackupRoomCore(ROOM);
+    const one = new MockSink();
+    const two = new MockSink();
+    room.add(one, "unit-1", "user");
+    room.add(two, "unit-2", "user");
+    expect(room.broadcastPower({ target: "unit-1", on: false, id: "p1", at: 10 })).toBe(1);
+    expect(one.last("power")).toEqual({ type: "power", t: "power", on: false, id: "p1", at: 10 });
+    expect(two.last("power")).toBeUndefined();
+    expect(room.broadcastPower({ target: "*", on: true, id: "p2", at: 11 })).toBe(2);
+    expect(one.last("power")).toMatchObject({ id: "p2", on: true });
+    expect(two.last("power")).toMatchObject({ id: "p2", on: true });
+  });
 });
 
 describe("backup ticket (Web Crypto)", () => {

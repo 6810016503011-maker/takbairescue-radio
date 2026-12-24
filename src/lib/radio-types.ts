@@ -36,6 +36,12 @@ export type FloorRecord = {
   at: number;
 };
 
+export type PowerRecord = {
+  power: "on" | "off";
+  id: string;
+  at: number;
+};
+
 export type RadioState = {
   config: StoredRadioConfig | null;
   personal: Record<string, HashedSecret>;
@@ -44,10 +50,12 @@ export type RadioState = {
   sessions: Record<string, RadioSessionRecord>;
   floor: FloorRecord | null;
   sharedCodeEnabled: boolean;
+  control?: Record<string, PowerRecord>;
 };
 
 export const BAN_LIST_LIMIT = 200;
 export const HISTORY_LIMIT = 100;
+export const CONTROL_LIMIT = 200;
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 export const FLOOR_HOLD_MS = 15_000;
 export const MIN_ADMIN_PIN_LENGTH = 10;
