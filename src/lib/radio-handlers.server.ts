@@ -306,6 +306,11 @@ export async function handleRadioAdmin(request: Request): Promise<Response> {
     repository,
     gateway: roomGatewayFor(config),
     report: record["report"],
+    session: stringField(record, "session"),
+    fcmToken: stringField(record, "fcmToken"),
+    allowRemoteWake:
+      typeof record["allowRemoteWake"] === "boolean" ? record["allowRemoteWake"] : null,
+    remove: record["remove"] === true,
   });
   if (outcome.body["error"] === "unauthorized") {
     const limit = consumeRateLimit(`admin:${clientIp(request)}`, ADMIN_LIMIT, WINDOW_MS);

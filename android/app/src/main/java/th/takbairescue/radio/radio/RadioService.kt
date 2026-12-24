@@ -236,7 +236,9 @@ class RadioService : Service() {
         const val CHANNEL_RADIO = "radio"
         const val CHANNEL_ALERT = "radio-alert"
         const val CHANNEL_ANNOUNCE = "radio-announce"
+        const val CHANNEL_WAKE = "radio-wake"
         const val NOTIFICATION_ID = 7
+        const val WAKE_NOTIFICATION_ID = 22
         const val ACTION_PTT_TOGGLE = "th.takbairescue.radio.PTT_TOGGLE"
         const val ACTION_STOP = "th.takbairescue.radio.STOP"
         const val ACTION_RELOAD_INPUTS = "th.takbairescue.radio.RELOAD_INPUTS"
@@ -274,6 +276,19 @@ class RadioService : Service() {
                 setShowBadge(false); description = "แจ้งเตือนค้างขณะเปิดวิทยุ"
             })
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERT, "แจ้งเตือนวิทยุ", NotificationManager.IMPORTANCE_HIGH))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_WAKE, "ปลุกวิทยุฉุกเฉิน", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "ผู้ดูแลสั่งเปิดวิทยุขณะแอปปิดอยู่"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 500)
+                setSound(
+                    Settings.System.DEFAULT_NOTIFICATION_URI,
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            })
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ANNOUNCE, "ประกาศด่วน", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "ประกาศจากผู้ดูแล แม้หน้าจอปิดอยู่"
                 enableVibration(true)
@@ -308,6 +323,30 @@ class RadioService : Service() {
                 .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
                 .build()
             runCatching { (context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(21, n) }
+        }
+
+        /** Android 12+ may refuse a background foreground-service start; ask for one tap to power on. */
+        fun notifyRemoteWake(context: Context, commandId: String = "") {
+            createChannels(context)
+            val open = PendingIntent.getActivity(
+                context, 12,
+                Intent(context, MainActivity::class.java)
+                    .setAction(MainActivity.ACTION_REMOTE_WAKE)
+                    .putExtra(MainActivity.EXTRA_REMOTE_WAKE_ID, commandId)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val n = NotificationCompat.Builder(context, CHANNEL_WAKE)
+                .setSmallIcon(R.drawable.ic_stat_radio)
+                .setContentTitle("ผู้ดูแลสั่งเปิดวิทยุ")
+                .setContentText("แตะเพื่อเปิดวิทยุทันที")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+                .build()
+            runCatching { (context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_NOTIFICATION_ID, n) }
         }
 
         /** Boot / refused start: Android 15 blocks mic/media FGS from BOOT_COMPLETED, so ask for one tap. */

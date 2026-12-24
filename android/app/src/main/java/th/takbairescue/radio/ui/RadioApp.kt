@@ -66,6 +66,8 @@ import th.takbairescue.radio.core.ConnectionState
 import th.takbairescue.radio.core.isQuotaStatusMessage
 import th.takbairescue.radio.core.userFacingStatusMessage
 import th.takbairescue.radio.core.LevelMeter
+import th.takbairescue.radio.core.AdminRoster
+import th.takbairescue.radio.core.KnownMember
 import th.takbairescue.radio.core.MemberRole
 import th.takbairescue.radio.core.MemberStatus
 import th.takbairescue.radio.core.RadioChannel
@@ -739,6 +741,7 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
     var noise by remember { mutableStateOf(prefs.noiseSuppression) }
     var voxSens by remember { mutableStateOf(prefs.voxSensitivity) }
     var maxTalk by remember { mutableFloatStateOf(prefs.maxTalkSeconds.toFloat()) }
+    var allowRemoteWake by remember { mutableStateOf(prefs.allowRemoteWake) }
     var server by remember { mutableStateOf(prefs.serverUrl) }
     val sliderColors = SliderDefaults.colors(thumbColor = WebGold, activeTrackColor = WebGold, inactiveTrackColor = WebMuted)
     Column(Modifier.fillMaxSize()) {
@@ -774,6 +777,11 @@ fun SettingsScreen(ui: RadioUiState, activity: MainActivity, open: (Screen) -> U
                     }
                     VoxMeterBar()
                 }
+                SwitchRow(
+                    "รับคำสั่งปลุกวิทยุจากศูนย์",
+                    allowRemoteWake,
+                    "อนุญาตให้แอดมินสั่งเปิดวิทยุระยะไกลแม้กดปิดวิทยุไว้ (ปิดได้เมื่อออกเวร)",
+                ) { allowRemoteWake = it; RadioController.setAllowRemoteWake(it) }
                 SwitchRow("ธีมกลางคืน", ThemeState.night) { ThemeState.night = it; prefs.nightMode = it }
                 Text("ตัดการส่งอัตโนมัติเมื่อพูดเกิน ${maxTalk.toInt()} วินาที", Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold)
                 Slider(maxTalk, { maxTalk = it }, valueRange = 30f..300f, steps = 26,
@@ -898,15 +906,24 @@ fun AdminScreen(ui: RadioUiState, back: () -> Unit) {
     var announceUrgent by remember { mutableStateOf(false) }
     var announceBusy by remember { mutableStateOf(false) }
     var banned by remember { mutableStateOf<List<String>>(emptyList()) }
+    var knownMembers by remember { mutableStateOf<List<KnownMember>>(emptyList()) }
     var pendingBan by remember { mutableStateOf<String?>(null) }
     fun refreshBanned() {
         scope.launch {
-            val (names, error) = RadioController.adminBannedList()
-            if (names != null) banned = names
-            else if (error != null) result = error
+            val directory = RadioController.adminDirectory()
+            if (directory.banned != null) banned = directory.banned
+            knownMembers = directory.knownMembers
+            if (directory.error != null) result = directory.error
         }
     }
-    LaunchedEffect(ui.admin, ui.callsign) { if (ui.admin) refreshBanned() }
+    LaunchedEffect(ui.admin, ui.callsign) {
+        if (!ui.admin) return@LaunchedEffect
+        while (true) {
+            refreshBanned()
+            delay(8_000)
+        }
+    }
+    val roster = AdminRoster.merge(ui.members, knownMembers, ui.callsign)
     Column(Modifier.fillMaxSize()) {
         WebHeader("ผู้ดูแล", back)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -944,15 +961,22 @@ fun AdminScreen(ui: RadioUiState, back: () -> Unit) {
                 colors = ButtonDefaults.buttonColors(containerColor = if (announceUrgent) RescueRed else WebGold, contentColor = if (announceUrgent) WebOnRed else WebOnGold),
             ) { Text(if (announceBusy) "กำลังส่ง…" else "ส่งประกาศ") }
             Spacer(Modifier.height(16.dp))
-            ui.members.filter { !it.isLocal && it.role != MemberRole.ZELLO }.forEach { m ->
+            Text("รายชื่อกำลังพล", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("สั่งเปิดหรือปิดวิทยุทีละคนได้ แม้เครื่องนั้นปิดวิทยุหรือออกจากห้องแล้ว", fontSize = 12.sp, color = WebMutedFg)
+            Spacer(Modifier.height(8.dp))
+            if (roster.isEmpty()) {
+                Text("ยังไม่มีรายชื่อในระบบ", fontSize = 13.sp, color = WebMutedFg)
+            }
+            roster.forEach { m ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(Modifier.padding(12.dp)) {
-                        Text(m.identity, fontWeight = FontWeight.SemiBold); Text(m.role.label, fontSize = 12.sp, color = Color.Gray)
+                        Text(m.callsign, fontWeight = FontWeight.SemiBold)
+                        Text("${m.statusLabel} · ${m.roleLabel}", fontSize = 12.sp, color = Color.Gray)
                         Row {
-                            TextButton({ scope.launch { result = RadioController.adminPower(m.identity, false) } }) { Text("ปิดวิทยุ") }
-                            TextButton({ scope.launch { result = RadioController.adminPower(m.identity, true) } }) { Text("เปิดวิทยุ") }
-                            TextButton({ scope.launch { result = RadioController.adminKick(m.identity) } }) { Text("นำออก", color = RescueRed) }
-                            TextButton({ pendingBan = m.identity }) { Text("แบน", color = RescueRed) }
+                            TextButton({ scope.launch { result = RadioController.adminPower(m.callsign, false) } }) { Text("ปิดวิทยุ") }
+                            TextButton({ scope.launch { result = RadioController.adminPower(m.callsign, true) } }) { Text("เปิดวิทยุ") }
+                            TextButton({ scope.launch { result = RadioController.adminKick(m.callsign) } }) { Text("นำออก", color = RescueRed) }
+                            TextButton({ pendingBan = m.callsign }) { Text("แบน", color = RescueRed) }
                         }
                     }
                 }

@@ -11,6 +11,7 @@ export type KvListResult = {
 export type KvLike = {
   get(key: string, typeOrOptions?: KvGetOptions): Promise<unknown>;
   put(key: string, value: string): Promise<unknown>;
+  delete?(key: string): Promise<unknown>;
   list?(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<KvListResult>;
 };
 
@@ -25,6 +26,7 @@ const RADIO_ENV_KEYS = [
   "BACKUP_WS_URL",
   "BACKUP_WS_SECRET",
   "ZELLO_BRIDGE_URL",
+  "FCM_SERVICE_ACCOUNT_JSON",
 ] as const;
 
 export function kvNamespaceFromContext(input: unknown): KvLike | null {

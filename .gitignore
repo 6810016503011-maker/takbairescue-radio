@@ -44,3 +44,6 @@ blob-report
 *.sw?
 # Generated audio quality fixtures
 bridge/test/artifacts/
+
+# Firebase config is provisioned per machine and must never land in this public repo.
+android/app/google-services.json

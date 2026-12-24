@@ -96,6 +96,15 @@ class Prefs(context: Context) {
         get() = p.getBoolean("remoteOff", false)
         set(v) = p.edit().putBoolean("remoteOff", v).apply()
 
+    /** Allow admin remote wake even after the user turned the radio off. Default on. */
+    var allowRemoteWake: Boolean
+        get() = p.getBoolean("allowRemoteWake", true)
+        set(v) { p.edit().putBoolean("allowRemoteWake", v).commit() }
+
+    var fcmToken: String
+        get() = p.getString("fcmToken", "") ?: ""
+        set(v) = p.edit().putString("fcmToken", v).apply()
+
     var readinessSeen: Boolean
         get() = p.getBoolean("readinessSeen", false)
         set(v) = p.edit().putBoolean("readinessSeen", v).apply()

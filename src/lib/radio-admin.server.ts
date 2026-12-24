@@ -1,9 +1,20 @@
 import { DataPacket_Kind, RoomServiceClient, TokenVerifier, TrackSource } from "livekit-server-sdk";
 
 import { normalizeCallsign } from "@/lib/radio-access";
-import { secretMatches, type EffectiveRadioConfig } from "@/lib/radio-auth.server";
+import {
+  restoreOperatorSession,
+  secretMatches,
+  type EffectiveRadioConfig,
+} from "@/lib/radio-auth.server";
 import { listProblemReports, storeProblemReport } from "@/lib/radio-diag.server";
 import type { RadioRepository } from "@/lib/radio-repository";
+import { sendRadioWakePushes } from "@/lib/fcm-push.server";
+import {
+  listFcmTokens,
+  removeFcmToken,
+  saveFcmToken,
+  tokensForWake,
+} from "@/lib/fcm-tokens.server";
 import { relayPowerToBackupRoom } from "@/lib/radio-power-relay.server";
 import { hashSecret, verifySecret } from "@/lib/secret-hash";
 import { decideServerFloor } from "@/lib/floor-control";
@@ -11,6 +22,7 @@ import {
   BAN_LIST_LIMIT,
   CONTROL_LIMIT,
   HISTORY_LIMIT,
+  SESSION_TTL_MS,
   type PowerRecord,
   type RadioRole,
   type RadioState,
@@ -102,6 +114,10 @@ export async function runAdminAction(input: {
   repository: RadioRepository;
   gateway: RoomGateway;
   report?: unknown;
+  session?: string;
+  fcmToken?: string;
+  allowRemoteWake?: boolean | null;
+  remove?: boolean;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   if (!input.config.configured && input.action !== "list") {
     if (!input.config.livekitUrl) return fail(503, "not_configured");
@@ -109,6 +125,7 @@ export async function runAdminAction(input: {
   if (input.action === "speak") return recordSpeech(input);
   if (input.action === "floor") return takeFloor(input);
   if (input.action === "control") return readControl(input);
+  if (input.action === "register-fcm") return registerFcm(input);
 
   const allowed = await authorizeAdmin({
     pin: input.pin,
@@ -250,6 +267,22 @@ async function radioPower(input: Parameters<typeof runAdminAction>[0]) {
   } catch {
     backupDelivered = false;
   }
+  let fcmSent = 0;
+  let fcmConfigured = false;
+  if (input.enabled) {
+    try {
+      const wake = await sendRadioWakePushes({
+        tokens: tokensForWake(await listFcmTokens(), target),
+        id: record.id,
+        callsign: target,
+        ts: record.at,
+      });
+      fcmSent = wake.sent;
+      fcmConfigured = wake.configured;
+    } catch {
+      fcmSent = 0;
+    }
+  }
   return {
     status: 200,
     body: {
@@ -258,14 +291,100 @@ async function radioPower(input: Parameters<typeof runAdminAction>[0]) {
       target,
       power: record.power,
       delivered: livekitDelivered || backupDelivered,
+      fcmSent,
+      fcmConfigured,
+    },
+  };
+}
+
+export type KnownMember = {
+  callsign: string;
+  role: RadioRole;
+  hasFcm: boolean;
+  allowRemoteWake: boolean;
+  lastSeenAt: number;
+};
+
+export async function collectKnownMembers(state: RadioState): Promise<KnownMember[]> {
+  const members = new Map<string, KnownMember>();
+  const upsert = (callsign: string, patch: Partial<KnownMember>) => {
+    const normalized = normalizeCallsign(callsign);
+    if (!normalized) return;
+    const current = members.get(normalized) ?? {
+      callsign: normalized,
+      role: "regular" as RadioRole,
+      hasFcm: false,
+      allowRemoteWake: true,
+      lastSeenAt: 0,
+    };
+    members.set(normalized, {
+      callsign: normalized,
+      role: patch.role ?? current.role,
+      hasFcm: patch.hasFcm ?? current.hasFcm,
+      allowRemoteWake: patch.allowRemoteWake ?? current.allowRemoteWake,
+      lastSeenAt: Math.max(current.lastSeenAt, patch.lastSeenAt ?? 0),
+    });
+  };
+
+  for (const callsign of Object.keys(state.personal)) upsert(callsign, {});
+  for (const session of Object.values(state.sessions ?? {})) {
+    upsert(session.identity, {
+      role: session.role,
+      lastSeenAt: Math.max(0, session.expiresAt - SESSION_TTL_MS),
+    });
+  }
+  for (const record of await listFcmTokens()) {
+    upsert(record.callsign, {
+      hasFcm: true,
+      allowRemoteWake: record.allowRemoteWake,
+      lastSeenAt: record.updatedAt,
+    });
+  }
+  return [...members.values()].sort((a, b) => a.callsign.localeCompare(b.callsign, "th"));
+}
+
+async function participantFromTokenOrSession(
+  input: Parameters<typeof runAdminAction>[0],
+): Promise<{ identity: string } | null> {
+  const participant = await verifyParticipantToken(input.config, input.token);
+  if (participant) return { identity: participant.identity };
+  const session = input.session?.trim() ?? "";
+  if (!session) return null;
+  const restored = await restoreOperatorSession(session, input.repository);
+  if (!restored.ok) return null;
+  return { identity: restored.identity };
+}
+
+async function registerFcm(input: Parameters<typeof runAdminAction>[0]) {
+  const participant = await participantFromTokenOrSession(input);
+  if (!participant) return fail(401, "unauthorized");
+  if (input.remove === true || !(input.fcmToken ?? "").trim()) {
+    await removeFcmToken(participant.identity);
+    return { status: 200, body: { ok: true, removed: true } };
+  }
+  const saved = await saveFcmToken({
+    callsign: participant.identity,
+    token: input.fcmToken ?? "",
+    allowRemoteWake: input.allowRemoteWake !== false,
+  });
+  if (!saved) return fail(400, "invalid_request");
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      callsign: saved.callsign,
+      allowRemoteWake: saved.allowRemoteWake,
     },
   };
 }
 
 async function updateBan(input: Parameters<typeof runAdminAction>[0]) {
   if (input.action === "list") {
-    const banned = await input.repository.read();
-    return { status: 200, body: { ok: true, banned: banned.banned } };
+    const state = await input.repository.read();
+    return {
+      status: 200,
+      body: { ok: true, banned: state.banned, knownMembers: await collectKnownMembers(state) },
+    };
   }
   const callsign = normalizeCallsign(input.callsign);
   if (!callsign) return fail(400, "invalid_callsign");
