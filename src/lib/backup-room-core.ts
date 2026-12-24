@@ -228,6 +228,25 @@ export class BackupRoomCore {
     this.broadcastJson({ type: "roster", members: this.roster() }, null);
   }
 
+  /** Server-originated radio power command. target "*" (or empty) reaches every socket. */
+  broadcastPower(input: { target: string; on: boolean; id: string; at: number }): number {
+    const target = input.target.trim();
+    const message = {
+      type: "power",
+      t: "power",
+      on: input.on,
+      id: input.id,
+      at: input.at,
+    };
+    let delivered = 0;
+    for (const [sink, meta] of this.clients) {
+      if (target && target !== "*" && meta.identity !== target) continue;
+      this.sendJson(sink, message);
+      delivered += 1;
+    }
+    return delivered;
+  }
+
   private broadcastJson(message: Record<string, unknown>, except: RoomSink | null): void {
     const raw = JSON.stringify(message);
     for (const sink of this.clients.keys()) {

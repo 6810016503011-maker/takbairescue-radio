@@ -27,10 +27,13 @@ export class RadioRoom {
   }
 
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/internal/power") {
+      return this.broadcastPower(request);
+    }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
-    const url = new URL(request.url);
     const match = /^\/room\/([^/]+)$/.exec(url.pathname);
     if (!match) return new Response("not found", { status: 404 });
     const roomName = decodeURIComponent(match[1] ?? "");
@@ -73,6 +76,28 @@ export class RadioRoom {
 
   async webSocketError(ws: WebSocket): Promise<void> {
     await this.webSocketClose(ws);
+  }
+
+  private async broadcastPower(request: Request): Promise<Response> {
+    let body: { room?: unknown; target?: unknown; on?: unknown; id?: unknown; at?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return Response.json({ ok: false, error: "invalid_request" }, { status: 400 });
+    }
+    const roomName = typeof body.room === "string" ? body.room : "";
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!roomName || !id || typeof body.on !== "boolean") {
+      return Response.json({ ok: false, error: "invalid_request" }, { status: 400 });
+    }
+    const room = this.ensureRoom(roomName);
+    const delivered = room.broadcastPower({
+      target: typeof body.target === "string" ? body.target : "*",
+      on: body.on,
+      id,
+      at: typeof body.at === "number" ? body.at : Date.now(),
+    });
+    return Response.json({ ok: true, delivered });
   }
 
   private restoreHibernatedSockets(): void {
