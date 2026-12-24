@@ -253,6 +253,23 @@ export async function writeKvJson(key: string, value: unknown): Promise<boolean>
   }
 }
 
+export async function deleteKvKey(key: string): Promise<boolean> {
+  const kv = kvNamespaceFromContext(requestBlobsContext);
+  if (!kv) return false;
+  try {
+    if (typeof kv.delete === "function") {
+      await kv.delete(key);
+    } else {
+      await kv.put(key, "");
+    }
+    lastKvWriteError = null;
+    return true;
+  } catch (error) {
+    lastKvWriteError = classifyKvError(error);
+    return false;
+  }
+}
+
 export async function listKvKeys(prefix: string): Promise<string[]> {
   const kv = kvNamespaceFromContext(requestBlobsContext);
   if (!kv?.list) return [];

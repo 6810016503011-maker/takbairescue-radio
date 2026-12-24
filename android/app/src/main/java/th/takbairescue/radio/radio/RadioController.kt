@@ -39,6 +39,8 @@ import th.takbairescue.radio.core.chooseTransport
 import th.takbairescue.radio.core.TRANSPORT_MIN_DWELL_MS
 import th.takbairescue.radio.core.TRANSPORT_STABLE_MS
 import th.takbairescue.radio.CrashLog
+import th.takbairescue.radio.core.KnownMember
+import th.takbairescue.radio.core.RemoteWake
 import th.takbairescue.radio.core.ZelloBridgeStatus
 import th.takbairescue.radio.core.connectErrorMessage
 import th.takbairescue.radio.core.disconnectErrorMessage
@@ -182,6 +184,8 @@ object RadioController : LiveKitEngine.Listener {
         scope.launch { engine.state.collect { e -> mergeEngine(e) } }
         syncVox()
         startUpdateCheck()
+        startControlWatch()
+        registerFcmToken()
     }
 
     // ---------------------------------------------------------------- login / power
@@ -206,6 +210,7 @@ object RadioController : LiveKitEngine.Listener {
                     _ui.update { it.copy(pending = false, loginError = null,
                         statusMessage = if (ok) it.statusMessage else connectErrorMessage(engine.lastConnectError)) }
                     if (!ok) scheduleReconnect()
+                    registerFcmToken()
                 }
             }
         }
@@ -236,13 +241,22 @@ object RadioController : LiveKitEngine.Listener {
         _ui.update { it.copy(wantOn = false) }
         WatchdogReceiver.cancel(app)
         RadioService.stop(app)
+        startControlWatch()
     }
 
     fun signOut() {
         val s = prefs.session
+        val fcm = prefs.fcmToken
+        val live = current?.token.orEmpty()
         prefs.session = ""
         powerOff()
-        if (s.isNotEmpty()) scope.launch { api().logout(s) }
+        controlPollJob?.cancel(); controlPollJob = null
+        if (s.isNotEmpty() || fcm.isNotEmpty()) scope.launch {
+            if (live.isNotEmpty() || s.isNotEmpty()) {
+                runCatching { api().registerFcm(live, s, fcm, prefs.allowRemoteWake, remove = true) }
+            }
+            if (s.isNotEmpty()) api().logout(s)
+        }
         _ui.update { RadioUiState(channel = it.channel, updateVersion = it.updateVersion, updateUrl = it.updateUrl, updateMandatory = it.updateMandatory, updateBusy = it.updateBusy, updateError = it.updateError) }
     }
 
@@ -284,6 +298,7 @@ object RadioController : LiveKitEngine.Listener {
         if (!prefs.wantOn || prefs.remoteOff) return false
         current = result
         result.control?.let { applyControl(it) }
+        registerFcmToken()
         if (prefs.remoteOff) return false
         _ui.update {
             it.copy(
@@ -983,18 +998,68 @@ object RadioController : LiveKitEngine.Listener {
 
     // ---------------------------------------------------------------- remote power (server command)
 
+    fun applyRemotePower(command: PowerCommand) {
+        scope.launch { applyControl(command) }
+    }
+
     private fun applyControl(command: PowerCommand) {
         if (command.id == prefs.lastAppliedControlId) return
         prefs.lastAppliedControlId = command.id
         if (!command.on) {
             prefs.remoteOff = true
             enterRemoteOff()
+        } else if (!RemoteWake.honorOn(prefs.wantOn, prefs.allowRemoteWake)) {
+            // User turned the radio off and opted out of remote wake.
         } else if (prefs.remoteOff) {
             prefs.remoteOff = false
-            _ui.update { it.copy(remoteOff = false, notice = "ผู้ดูแลเปิดวิทยุให้แล้ว") }
-            if (prefs.wantOn) scope.launch { if (!restoreAndConnect()) scheduleReconnect() }
+            if (!prefs.wantOn) prefs.wantOn = true
+            _ui.update { it.copy(remoteOff = false, wantOn = true, notice = RemoteWake.NOTICE_REOPEN) }
+            startRadioFromRemote()
+        } else if (!prefs.wantOn && prefs.allowRemoteWake) {
+            prefs.wantOn = true
+            _ui.update { it.copy(wantOn = true, remoteOff = false, notice = RemoteWake.NOTICE_WAKE) }
+            startRadioFromRemote()
         }
         startControlWatch()
+    }
+
+    private fun startRadioFromRemote() {
+        val started = runCatching { RadioService.start(app) }.isSuccess
+        WatchdogReceiver.schedule(app)
+        if (!started) RadioService.notifyRemoteWake(app)
+        scope.launch { if (!restoreAndConnect()) scheduleReconnect() }
+    }
+
+    fun setAllowRemoteWake(on: Boolean) {
+        prefs.allowRemoteWake = on
+        if (!on && !prefs.wantOn) {
+            controlPollJob?.cancel(); controlPollJob = null
+        } else {
+            startControlWatch()
+        }
+        registerFcmToken()
+    }
+
+    fun onNewFcmToken(token: String) {
+        if (token.isBlank()) return
+        prefs.fcmToken = token
+        registerFcmToken()
+    }
+
+    fun registerFcmToken() {
+        if (!::prefs.isInitialized) return
+        val fcm = prefs.fcmToken
+        val session = prefs.session
+        if (fcm.isEmpty() || session.isEmpty()) return
+        scope.launch {
+            val live = current?.token
+                ?: (api().restore(session) as? ApiResult.Ok)?.value?.also {
+                    current = it
+                    it.session?.let { next -> prefs.session = next }
+                }?.token
+                ?: ""
+            runCatching { api().registerFcm(live, prefs.session, fcm, prefs.allowRemoteWake) }
+        }
     }
 
     /** Radio is off by server command: audio disconnected, service stays as a light standby polling for "on". */
@@ -1008,12 +1073,18 @@ object RadioController : LiveKitEngine.Listener {
         startControlWatch()
     }
 
-    /** Poll the latest power command. Faster while the radio is on so backup-only phones still hear admin orders. */
+    /** Poll the latest power command. 10 s after remote off, 30 s standby after a manual off. */
     private fun startControlWatch() {
+        if (!::prefs.isInitialized) return
+        if (!RemoteWake.watchWanted(prefs.wantOn, prefs.session, prefs.allowRemoteWake)) {
+            controlPollJob?.cancel(); controlPollJob = null
+            return
+        }
         if (controlPollJob?.isActive == true) return
         controlPollJob = scope.launch {
-            while (isActive && prefs.wantOn) {
-                delay(if (prefs.remoteOff) 60_000 else 15_000)
+            while (isActive && RemoteWake.watchWanted(prefs.wantOn, prefs.session, prefs.allowRemoteWake)) {
+                val wait = RemoteWake.pollDelayMs(prefs.wantOn, prefs.remoteOff, prefs.session, prefs.allowRemoteWake) ?: break
+                delay(wait)
                 checkControl()
             }
         }
@@ -1021,6 +1092,7 @@ object RadioController : LiveKitEngine.Listener {
 
     /** Read-only poll (no KV write): POST /api/radio-admin {action:"control", token}. Old servers answer an error -> ignored. */
     private suspend fun checkControl() {
+        if (prefs.session.isEmpty()) return
         val c = current ?: run {
             // Need a token: restore once (rare, standby only).
             (api().restore(prefs.session) as? ApiResult.Ok)?.value?.also { current = it; it.session?.let { s -> prefs.session = s } }
@@ -1052,19 +1124,50 @@ object RadioController : LiveKitEngine.Listener {
         adminCall("unban", mapOf("callsign" to callsign), "ปลดแบน $callsign แล้ว")
 
     suspend fun adminBannedList(): Pair<List<String>?, String?> {
-        val c = current ?: return null to "ยังไม่ได้เชื่อมต่อ"
+        val directory = adminDirectory()
+        return directory.banned to directory.error
+    }
+
+    data class AdminDirectory(
+        val banned: List<String>? = null,
+        val knownMembers: List<KnownMember> = emptyList(),
+        val error: String? = null,
+    )
+
+    suspend fun adminDirectory(): AdminDirectory {
+        val c = current ?: run {
+            val session = prefs.session
+            if (session.isEmpty()) return AdminDirectory(error = "ยังไม่ได้เชื่อมต่อ")
+            (api().restore(session) as? ApiResult.Ok)?.value?.also { current = it }
+        } ?: return AdminDirectory(error = "ยังไม่ได้เชื่อมต่อ")
         return when (val r = api().admin("list", c.token)) {
             is ApiResult.Ok -> {
-                val arr = r.value.optJSONArray("banned")
-                val names = buildList {
-                    if (arr != null) for (i in 0 until arr.length()) {
-                        val name = arr.optString(i)
+                val bannedArr = r.value.optJSONArray("banned")
+                val banned = buildList {
+                    if (bannedArr != null) for (i in 0 until bannedArr.length()) {
+                        val name = bannedArr.optString(i)
                         if (name.isNotEmpty()) add(name)
                     }
                 }
-                names to null
+                val knownArr = r.value.optJSONArray("knownMembers")
+                val known = buildList {
+                    if (knownArr != null) for (i in 0 until knownArr.length()) {
+                        val o = knownArr.optJSONObject(i) ?: continue
+                        val callsign = o.optString("callsign")
+                        if (callsign.isNotEmpty()) add(
+                            KnownMember(
+                                callsign = callsign,
+                                role = o.optString("role").ifEmpty { "regular" },
+                                hasFcm = o.optBoolean("hasFcm"),
+                                allowRemoteWake = o.optBoolean("allowRemoteWake", true),
+                                lastSeenAt = o.optLong("lastSeenAt"),
+                            ),
+                        )
+                    }
+                }
+                AdminDirectory(banned = banned, knownMembers = known)
             }
-            is ApiResult.Err -> null to adminError(r.error)
+            is ApiResult.Err -> AdminDirectory(error = adminError(r.error))
         }
     }
 

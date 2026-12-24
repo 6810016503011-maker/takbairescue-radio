@@ -59,6 +59,14 @@
             android:foregroundServiceType="microphone|mediaPlayback" />
 
         <service
+            android:name=".radio.RadioFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".ptt.PttAccessibilityService"
             android:exported="false"
             android:label="TAKBAIRESCUEPOC ปุ่ม PTT"

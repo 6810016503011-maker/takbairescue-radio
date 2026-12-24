@@ -117,6 +117,27 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
         else ApiResult.Err(o?.optString("error")?.ifEmpty { null } ?: "unavailable", status)
     } catch (_: Exception) { ApiResult.Err("unavailable") }
 
+    suspend fun registerFcm(
+        liveKitToken: String,
+        session: String,
+        fcmToken: String,
+        allowRemoteWake: Boolean,
+        remove: Boolean = false,
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("action", "register-fcm")
+            .put("token", liveKitToken)
+            .put("session", session)
+            .put("fcmToken", fcmToken)
+            .put("allowRemoteWake", allowRemoteWake)
+            .put("remove", remove)
+        return try {
+            val (status, o) = post("/api/radio-admin", body)
+            if (o != null && o.optBoolean("ok")) ApiResult.Ok(o)
+            else ApiResult.Err(o?.optString("error")?.ifEmpty { null } ?: "unavailable", status)
+        } catch (_: Exception) { ApiResult.Err("unavailable") }
+    }
+
     suspend fun admin(action: String, liveKitToken: String, fields: Map<String, Any?> = emptyMap()): ApiResult<JSONObject> {
         val body = JSONObject().put("action", action).put("token", liveKitToken).put("pin", "")
         fields.forEach { (k, v) -> body.put(k, v ?: JSONObject.NULL) }

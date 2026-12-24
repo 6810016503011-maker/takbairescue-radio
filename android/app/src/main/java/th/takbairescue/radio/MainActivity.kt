@@ -15,7 +15,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import th.takbairescue.radio.ptt.PttKeys
+import th.takbairescue.radio.net.PowerCommand
 import th.takbairescue.radio.radio.RadioController
+import th.takbairescue.radio.radio.RadioFirebaseMessagingService
 import th.takbairescue.radio.radio.RadioService
 import th.takbairescue.radio.ui.IntroScreen
 import th.takbairescue.radio.ui.RadioApp
@@ -37,6 +39,7 @@ class MainActivity : ComponentActivity() {
         // Volume keys change media volume (the radio plays as media, not as a call).
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         RadioController.init(this)
+        RadioFirebaseMessagingService.refreshToken(this)
         showIntro.value = shouldPlayIntro(savedInstanceState)
         if (showIntro.value) introPlayedThisProcess = true
         handleIntent(intent)
@@ -89,6 +92,10 @@ class MainActivity : ComponentActivity() {
         when (intent?.action) {
             ACTION_CONFIRM_OFF -> confirmOff.value = true
             ACTION_POWER_ON -> if (!RadioController.ui.value.powered) RadioController.powerOn(fromUser = false)
+            ACTION_REMOTE_WAKE -> {
+                val id = intent.getStringExtra(EXTRA_REMOTE_WAKE_ID).orEmpty().ifEmpty { "wake-${System.currentTimeMillis()}" }
+                RadioController.applyRemotePower(PowerCommand(id, true, System.currentTimeMillis()))
+            }
         }
     }
 
@@ -145,5 +152,7 @@ class MainActivity : ComponentActivity() {
         @Volatile var introPlayedThisProcess = false
         const val ACTION_CONFIRM_OFF = "th.takbairescue.radio.CONFIRM_OFF"
         const val ACTION_POWER_ON = "th.takbairescue.radio.POWER_ON"
+        const val ACTION_REMOTE_WAKE = "th.takbairescue.radio.REMOTE_WAKE"
+        const val EXTRA_REMOTE_WAKE_ID = "remote_wake_id"
     }
 }

@@ -6,6 +6,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // Release signing comes from a properties file that never lives in the repo.
 // Default: /home/box/.secrets/takbairescuepoc-release.properties, override with TAKBAI_SIGNING_PROPS.
 val signingProps = Properties().apply {
@@ -23,8 +27,8 @@ android {
         applicationId = "th.takbairescue.radio"
         minSdk = 24
         targetSdk = 36
-        versionCode = 19
-        versionName = "1.0.18"
+        versionCode = 20
+        versionName = "1.0.19"
         // Test hooks (server override + intent test login): debug and the emulator "check" build only.
         buildConfigField("boolean", "TEST_HOOKS", "false")
         buildConfigField("String", "DEFAULT_SERVER", "\"https://takbairescue-radio.takbairescue.workers.dev\"")
@@ -91,6 +95,8 @@ kotlin {
 }
 
 dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.12.0"))
+    implementation("com.google.firebase:firebase-messaging")
     implementation("io.livekit:livekit-android:2.30.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
