@@ -1,0 +1,106 @@
+package th.takbairescue.radio
+
+import org.junit.Assert.*
+import org.junit.Test
+import th.takbairescue.radio.overlay.FloatingPttRules
+import th.takbairescue.radio.overlay.OverlayHit
+import th.takbairescue.radio.overlay.OverlaySize
+import th.takbairescue.radio.overlay.OverlayVisual
+
+class FloatingPttRulesTest {
+    @Test fun `tx wins over rx and idle`() {
+        assertEquals(OverlayVisual.TX, FloatingPttRules.visual(true, "สมชาย", true))
+        assertEquals(OverlayVisual.RX, FloatingPttRules.visual(false, "สมชาย", true))
+        assertEquals(OverlayVisual.IDLE, FloatingPttRules.visual(false, null, true))
+        assertEquals(OverlayVisual.IDLE, FloatingPttRules.visual(true, "สมชาย", false))
+    }
+
+    @Test fun `overlay shows only while radio is live, enabled, visible, and permitted`() {
+        assertTrue(FloatingPttRules.shouldShow(true, false, true, false, true))
+        assertFalse(FloatingPttRules.shouldShow(true, true, true, false, true))
+        assertFalse(FloatingPttRules.shouldShow(true, false, false, false, true))
+        assertFalse(FloatingPttRules.shouldShow(true, false, true, true, true))
+        assertFalse(FloatingPttRules.shouldShow(true, false, true, false, false))
+        assertFalse(FloatingPttRules.shouldShow(false, false, true, false, true))
+    }
+
+    @Test fun `notification restore appears only when enabled but temporarily hidden`() {
+        assertTrue(FloatingPttRules.notificationRestoreVisible(true, true, true, false))
+        assertFalse(FloatingPttRules.notificationRestoreVisible(true, false, true, false))
+        assertFalse(FloatingPttRules.notificationRestoreVisible(true, true, true, true))
+        assertFalse(FloatingPttRules.notificationRestoreVisible(false, true, true, false))
+    }
+
+    @Test fun `minimized idle uses smaller shield and lower opacity, rx stays fully visible`() {
+        val full = FloatingPttRules.shieldPx(OverlaySize.MEDIUM, minimized = false, density = 2f)
+        val mini = FloatingPttRules.shieldPx(OverlaySize.MEDIUM, minimized = true, density = 2f)
+        assertTrue(mini < full)
+        val idleMini = FloatingPttRules.viewAlpha(OverlayVisual.IDLE, 80, minimized = true)
+        val idleFull = FloatingPttRules.viewAlpha(OverlayVisual.IDLE, 80, minimized = false)
+        assertTrue(idleMini < idleFull)
+        assertEquals(1f, FloatingPttRules.viewAlpha(OverlayVisual.RX, 40, minimized = true), 0.001f)
+        assertEquals(1f, FloatingPttRules.viewAlpha(OverlayVisual.TX, 40, minimized = true), 0.001f)
+    }
+
+    @Test fun `hold starts after slop window, short tap does not, drag cancels both`() {
+        assertFalse(FloatingPttRules.shouldStartHold(80, movedBeyondSlop = false, alreadyHolding = false))
+        assertTrue(FloatingPttRules.shouldStartHold(FloatingPttRules.HOLD_MS, movedBeyondSlop = false, alreadyHolding = false))
+        assertFalse(FloatingPttRules.shouldStartHold(200, movedBeyondSlop = true, alreadyHolding = false))
+        assertTrue(FloatingPttRules.isShortTap(90, movedBeyondSlop = false, holdStarted = false))
+        assertFalse(FloatingPttRules.isShortTap(90, movedBeyondSlop = false, holdStarted = true))
+        assertFalse(FloatingPttRules.isShortTap(90, movedBeyondSlop = true, holdStarted = false))
+        assertTrue(FloatingPttRules.movedBeyondSlop(20f, 0f, 12f))
+        assertFalse(FloatingPttRules.movedBeyondSlop(4f, 4f, 12f))
+    }
+
+    @Test fun `position stays inside status and nav insets`() {
+        val (x, y) = FloatingPttRules.clampPosition(
+            x = -40, y = 5000, viewW = 120, viewH = 140,
+            screenW = 1080, screenH = 1920,
+            insetLeft = 0, insetTop = 48, insetRight = 0, insetBottom = 96,
+        )
+        assertEquals(0, x)
+        assertEquals(1920 - 96 - 140, y)
+        val def = FloatingPttRules.defaultPosition(120, 140, 1080, 1920, 0, 48, 0, 96, 16)
+        assertTrue(def.first + 120 <= 1080)
+        assertTrue(def.second >= 48)
+    }
+
+    @Test fun `cluster hits map to minimize settings and hide`() {
+        val layout = FloatingPttRules.layout(
+            density = 2f, size = OverlaySize.MEDIUM, minimized = false,
+            clusterOpen = true, settingsOpen = false, visual = OverlayVisual.IDLE,
+            speaker = null, clusterOnLeft = false,
+        )
+        val min = layout.minimize!!
+        val set = layout.settings!!
+        val hide = layout.hide!!
+        assertEquals(OverlayHit.MINIMIZE, FloatingPttRules.hit(layout, min.left + 2, min.top + 2))
+        assertEquals(OverlayHit.SETTINGS, FloatingPttRules.hit(layout, set.left + 2, set.top + 2))
+        assertEquals(OverlayHit.HIDE, FloatingPttRules.hit(layout, hide.left + 2, hide.top + 2))
+        assertEquals(OverlayHit.SHIELD, FloatingPttRules.hit(layout, layout.shield.left + 4, layout.shield.top + 4))
+    }
+
+    @Test fun `rx layout includes speaker pill`() {
+        val layout = FloatingPttRules.layout(
+            density = 2f, size = OverlaySize.LARGE, minimized = true,
+            clusterOpen = false, settingsOpen = false, visual = OverlayVisual.RX,
+            speaker = "ตากใบ 01", clusterOnLeft = false,
+        )
+        assertNotNull(layout.pill)
+        assertEquals("ตากใบ 01", FloatingPttRules.speakerLabel(" ตากใบ 01 "))
+        assertNull(FloatingPttRules.speakerLabel("  "))
+    }
+
+    @Test fun `opacity slider maps left to 40 and right to 100`() {
+        val layout = FloatingPttRules.layout(
+            density = 2f, size = OverlaySize.MEDIUM, minimized = false,
+            clusterOpen = true, settingsOpen = true, visual = OverlayVisual.IDLE,
+            speaker = null, clusterOnLeft = false,
+        )
+        val box = layout.opacity!!
+        assertEquals(40, FloatingPttRules.opacityFromTouch(box, box.left))
+        assertEquals(100, FloatingPttRules.opacityFromTouch(box, box.right - 1))
+        assertEquals(OverlayHit.OPEN_APP_SETTINGS, FloatingPttRules.hit(layout, layout.openAppSettings!!.left + 2, layout.openAppSettings!!.top + 2))
+    }
+}

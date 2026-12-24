@@ -55,6 +55,7 @@ import th.takbairescue.radio.net.PowerCommand
 import th.takbairescue.radio.net.RadioApi
 import th.takbairescue.radio.net.TokenResult
 import th.takbairescue.radio.dispatch.PttLocation
+import th.takbairescue.radio.overlay.FloatingPttController
 
 data class PendingAnnouncement(
     val id: String,
@@ -227,6 +228,7 @@ object RadioController : LiveKitEngine.Listener {
         prefs.wantOn = true
         _ui.update { it.copy(wantOn = true, pending = true) }
         RadioService.start(app)
+        FloatingPttController.sync(app)
         WatchdogReceiver.schedule(app)
         if (prefs.remoteOff) { _ui.update { it.copy(pending = false) }; enterRemoteOff(); return }
         scope.launch {
@@ -243,6 +245,7 @@ object RadioController : LiveKitEngine.Listener {
         _ui.update { it.copy(wantOn = false) }
         WatchdogReceiver.cancel(app)
         RadioService.stop(app)
+        FloatingPttController.sync(app)
         startControlWatch()
     }
 
@@ -267,6 +270,7 @@ object RadioController : LiveKitEngine.Listener {
         reconnectJob?.cancel(); refreshJob?.cancel(); controlPollJob?.cancel(); tickJob?.cancel(); setupPollJob?.cancel(); inboxJob?.cancel()
         livekitSince = 0L; promotingLiveKit = false
         ptt.releaseAll("power-off")
+        FloatingPttController.sync(app)
         stopBackup()
         engine.disconnect()
         current = null
@@ -1019,10 +1023,12 @@ object RadioController : LiveKitEngine.Listener {
             if (!prefs.wantOn) prefs.wantOn = true
             _ui.update { it.copy(remoteOff = false, wantOn = true, notice = RemoteWake.NOTICE_REOPEN) }
             startRadioFromRemote()
+            FloatingPttController.sync(app)
         } else if (!prefs.wantOn && prefs.allowRemoteWake) {
             prefs.wantOn = true
             _ui.update { it.copy(wantOn = true, remoteOff = false, notice = RemoteWake.NOTICE_WAKE) }
             startRadioFromRemote()
+            FloatingPttController.sync(app)
         }
         startControlWatch()
     }
@@ -1079,6 +1085,7 @@ object RadioController : LiveKitEngine.Listener {
         engine.disconnect()
         _ui.update { it.copy(remoteOff = true, powered = false, connection = ConnectionState.OFFLINE,
             members = emptyList(), notice = "ผู้ดูแลสั่งปิดวิทยุ") }
+        FloatingPttController.sync(app)
         startControlWatch()
     }
 
