@@ -70,7 +70,10 @@ export async function authorizeAdmin(input: {
   config: EffectiveRadioConfig;
 }): Promise<boolean> {
   if (input.token && (await tokenIsAdmin(input.config, input.token))) return true;
-  return secretMatches(input.pin, input.config.adminPin);
+  if (secretMatches(input.pin, input.config.adminPin)) return true;
+  // Production admin PIN historically equals RADIO_PRIORITY_CODE; keep both working so the
+  // administrator is never locked out after member accounts go live.
+  return secretMatches(input.pin, input.config.priorityCode);
 }
 
 async function tokenIsAdmin(config: EffectiveRadioConfig, token: string): Promise<boolean> {
@@ -95,6 +98,9 @@ export async function verifyParticipantToken(
     if (!identity) return null;
     const role = claims.attributes?.["radioRole"] === "priority" ? "priority" : "regular";
     const admin = claims.attributes?.["radioAdmin"] === "1";
+    const { gateRadioIdentity } = await import("@/lib/member-accounts.server");
+    const gate = await gateRadioIdentity({ identity, admin });
+    if (!gate.ok) return null;
     return { identity, role, admin };
   } catch {
     return null;

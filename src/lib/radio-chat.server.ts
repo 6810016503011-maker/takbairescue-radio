@@ -8,6 +8,10 @@ import {
   CHAT_PHOTO_MAX_BYTES,
   CHAT_PHOTO_PREFIX,
   CHAT_PHOTO_TTL_SECONDS,
+  CHAT_VOICE_MAX_BYTES,
+  CHAT_VOICE_MAX_SECONDS,
+  CHAT_VOICE_PREFIX,
+  CHAT_VOICE_TTL_SECONDS,
   CHAT_PIN_KEY,
   CHAT_ROOM,
   CHAT_TEXT_MAX,
@@ -44,10 +48,12 @@ type ChatPhotoRecord = { mime: "image/jpeg" | "image/webp"; data: string; at: nu
 
 let memoryHistory: ChatHistory = emptyChatHistory();
 const memoryPhotos = new Map<string, ChatPhotoRecord>();
+const memoryVoices = new Map<string, { mime: string; data: string; expiresAt: number }>();
 
 export function resetChatForTests(): void {
   memoryHistory = emptyChatHistory();
   memoryPhotos.clear();
+  memoryVoices.clear();
 }
 
 export async function handleRadioChat(request: Request): Promise<Response> {
@@ -90,6 +96,9 @@ async function authorizeMember(token: string) {
   const participant = await verifyParticipantToken(config, token);
   if (!participant) return null;
   if (state.banned.includes(participant.identity)) return null;
+  const { gateRadioIdentity } = await import("@/lib/member-accounts.server");
+  const gate = await gateRadioIdentity({ identity: participant.identity, admin: participant.admin });
+  if (!gate.ok) return null;
   return { identity: participant.identity, admin: participant.admin, room: config.room || CHAT_ROOM, config };
 }
 
@@ -222,6 +231,96 @@ async function postChatPhoto(request: Request): Promise<Response> {
   return jsonResponse({ ok: true, message, photoId, pinnedId: history.pinnedId }, 200);
 }
 
+const VOICE_MIMES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/m4a", "audio/aac", "audio/mpeg"]);
+
+function parseVoiceDataUrl(value: string): { mime: string; bytes: Uint8Array } | null {
+  const match = /^data:(audio\/[a-z0-9.+-]+)(?:;codecs=[^;]+)?;base64,([A-Za-z0-9+/]+=*)$/i.exec(value.trim());
+  if (!match) return null;
+  const mime = (match[1] ?? "").toLowerCase();
+  if (![...VOICE_MIMES].some((allowed) => mime === allowed || mime.startsWith(`${allowed};`))) {
+    if (!mime.startsWith("audio/")) return null;
+  }
+  const bytes = Uint8Array.from(Buffer.from(match[2] ?? "", "base64"));
+  if (bytes.length < 16 || bytes.length > CHAT_VOICE_MAX_BYTES) return null;
+  return { mime: mime === "audio/m4a" ? "audio/mp4" : mime, bytes };
+}
+
+export async function handleRadioChatVoice(request: Request): Promise<Response> {
+  if (request.method === "GET") return getChatVoice(request);
+  if (request.method === "POST") return postChatVoice(request);
+  return methodNotAllowed("GET, POST");
+}
+
+async function postChatVoice(request: Request): Promise<Response> {
+  const payload = await readJsonBody(request, 800_000);
+  if (isResponse(payload)) return payload;
+  const record = asRecord(payload);
+  if (!record) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const token = stringField(record, "token") || tokenFrom(request);
+  const auth = await authorizeMember(token);
+  if (!auth) return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+  const durationSec = Number(record["durationSec"] ?? record["duration"] ?? 0);
+  if (!Number.isFinite(durationSec) || durationSec < 1 || durationSec > CHAT_VOICE_MAX_SECONDS) {
+    return jsonResponse({ ok: false, error: "invalid_duration" }, 400);
+  }
+  const parsed = parseVoiceDataUrl(stringField(record, "dataUrl") || stringField(record, "audio"));
+  if (!parsed) return jsonResponse({ ok: false, error: "invalid_voice" }, 400);
+  const voiceId = newChatId();
+  const expiresAt = Date.now() + CHAT_VOICE_TTL_SECONDS * 1000;
+  const stored = { mime: parsed.mime, data: Buffer.from(parsed.bytes).toString("base64"), expiresAt };
+  memoryVoices.set(voiceId, stored);
+  await writeKvJson(CHAT_VOICE_PREFIX + voiceId, stored, { expirationTtl: CHAT_VOICE_TTL_SECONDS });
+  const { findAccountByRadioIdAny } = await import("@/lib/member-accounts.server");
+  const account = await findAccountByRadioIdAny(auth.identity);
+  const message: ChatMessage = {
+    id: newChatId(),
+    kind: "voice",
+    from: auth.identity,
+    at: Date.now(),
+    voiceId,
+    durationSec: Math.round(durationSec * 10) / 10,
+    mimeType: parsed.mime,
+    expiresAt,
+    ...(account?.fullName ? { fromName: account.fullName } : {}),
+  };
+  const history = await appendMessage(message);
+  await relayChatEvent({ event: "message", room: auth.room, message, pinnedId: history.pinnedId });
+  void notifyChat(message, auth.identity);
+  return jsonResponse({ ok: true, message, voiceId, pinnedId: history.pinnedId }, 200);
+}
+
+async function getChatVoice(request: Request): Promise<Response> {
+  const auth = await authorizeMember(tokenFrom(request));
+  if (!auth) return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+  const url = new URL(request.url);
+  const id = (url.searchParams.get("id") || url.pathname.split("/").pop() || "").trim();
+  if (!id || id === "voice") return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const voice = await loadVoice(id);
+  if (!voice) return jsonResponse({ ok: false, error: "not_found" }, 404);
+  return new Response(voice.bytes as unknown as BodyInit, {
+    status: 200,
+    headers: {
+      "content-type": voice.mime,
+      "cache-control": "private, max-age=300",
+    },
+  });
+}
+
+async function loadVoice(voiceId: string): Promise<{ mime: string; bytes: Uint8Array } | null> {
+  const stored = (await readKvJson(CHAT_VOICE_PREFIX + voiceId)) as
+    | { mime?: string; data?: string; expiresAt?: number }
+    | null;
+  const record = stored && typeof stored.data === "string" ? stored : memoryVoices.get(voiceId) ?? null;
+  if (!record?.data) return null;
+  if (typeof record.expiresAt === "number" && record.expiresAt <= Date.now()) return null;
+  try {
+    const bytes = Uint8Array.from(Buffer.from(record.data, "base64"));
+    return bytes.length > 0 ? { mime: record.mime || "audio/webm", bytes } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function getChatPhoto(request: Request): Promise<Response> {
   const auth = await authorizeMember(tokenFrom(request));
   if (!auth) return jsonResponse({ ok: false, error: "unauthorized" }, 401);
@@ -342,13 +441,26 @@ async function appendMessage(message: ChatMessage): Promise<ChatHistory> {
   return next;
 }
 
+function markExpiredVoices(history: ChatHistory, now = Date.now()): ChatHistory {
+  return {
+    ...history,
+    messages: history.messages.map((message) => {
+      if (message.kind !== "voice") return message;
+      if (message.expiresAt != null && message.expiresAt <= now) {
+        return { ...message, voiceExpired: true };
+      }
+      return message;
+    }),
+  };
+}
+
 async function loadHistory(): Promise<ChatHistory> {
   const stored = await readKvJson(CHAT_HISTORY_KEY);
   if (stored) {
-    memoryHistory = parseChatHistory(stored);
+    memoryHistory = markExpiredVoices(parseChatHistory(stored));
     return memoryHistory;
   }
-  return memoryHistory;
+  return markExpiredVoices(memoryHistory);
 }
 
 async function saveHistory(history: ChatHistory): Promise<void> {

@@ -34,6 +34,7 @@ import {
   readRememberedSession,
   rememberSession,
   requestRadioToken,
+  requestRadioTokenWithSession,
   restoreRadioSession,
   type RadioTokenSuccess,
 } from "@/lib/request-radio-token";
@@ -366,6 +367,40 @@ export function useLiveKitRadio({
     [connectResult, powerOff],
   );
 
+  const powerOnMember = useCallback(
+    async (session: string) => {
+      setLoginError(null);
+      setStatusMessage(null);
+      setPending(true);
+      try {
+        const result = await requestRadioTokenWithSession(session);
+        if (!result.ok) {
+          setLoginError(radioLoginErrorMessage(result.error));
+          return false;
+        }
+        rememberSession(result.session ?? session);
+        sessionRef.current = result.session ?? session;
+        wantOnRef.current = true;
+        const connected = await connectResult(result);
+        if (!connected) {
+          setStatusMessage(connectErrorMessage(lastConnectErrorRef.current));
+          requestReconnectRef.current(lastConnectErrorRef.current);
+        }
+        return true;
+      } catch (error) {
+        console.error(error);
+        lastConnectErrorRef.current = error;
+        wantOnRef.current = true;
+        setStatusMessage(connectErrorMessage(error));
+        requestReconnectRef.current(error);
+        return true;
+      } finally {
+        setPending(false);
+      }
+    },
+    [connectResult],
+  );
+
   const restoreSession = useCallback(async () => {
     const saved = readRememberedSession();
     setPending(true);
@@ -636,6 +671,7 @@ export function useLiveKitRadio({
     adminToken: isAdmin ? sessionToken : "",
     sessionToken,
     powerOn,
+    powerOnMember,
     powerOff,
     restoreSession,
     signOut,

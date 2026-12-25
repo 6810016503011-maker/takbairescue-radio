@@ -167,4 +167,62 @@ class FloatingPttRulesTest {
         assertEquals(100, FloatingPttRules.opacityFromTouch(box, box.right - 1))
         assertEquals(OverlayHit.OPEN_APP_SETTINGS, FloatingPttRules.hit(layout, layout.openAppSettings!!.left + 2, layout.openAppSettings!!.top + 2))
     }
+
+    @Test fun `separate menu window sits beside the shield and never moves it`() {
+        val closed = FloatingPttRules.menuLayout(density = 2f, settingsOpen = false)
+        val open = FloatingPttRules.menuLayout(density = 2f, settingsOpen = true)
+        assertNotNull(closed.minimize)
+        assertNotNull(closed.settings)
+        assertNotNull(closed.hide)
+        assertNull(closed.panel)
+        assertNotNull(open.panel)
+        assertTrue(open.height > closed.height)
+        assertEquals(OverlayHit.MINIMIZE, FloatingPttRules.hit(closed, closed.minimize!!.left + 2, closed.minimize!!.top + 2))
+        assertEquals(OverlayHit.SETTINGS, FloatingPttRules.hit(closed, closed.settings!!.left + 2, closed.settings!!.top + 2))
+        assertEquals(OverlayHit.HIDE, FloatingPttRules.hit(closed, closed.hide!!.left + 2, closed.hide!!.top + 2))
+        assertEquals(OverlayHit.SIZE_MEDIUM, FloatingPttRules.hit(open, open.sizeMedium!!.left + 2, open.sizeMedium!!.top + 2))
+        assertEquals(40, FloatingPttRules.opacityFromTouch(open.opacity!!, open.opacity!!.left))
+        assertEquals(100, FloatingPttRules.opacityFromTouch(open.opacity!!, open.opacity!!.right - 1))
+
+        val shield = FloatingPttRules.layout(
+            density = 2f, size = OverlaySize.MEDIUM, minimized = false,
+            clusterOpen = false, settingsOpen = false, visual = OverlayVisual.IDLE,
+            speaker = null, clusterOnLeft = false,
+        )
+        val row = closed.minimize!!
+        val rowCenter = (row.top + row.bottom) / 2
+        // Shield on the right edge: menu goes to its left with a tight gap.
+        val shieldX = 1080 - shield.width
+        val shieldY = 600
+        val right = FloatingPttRules.menuWindowPosition(
+            shieldX, shieldY, shield.width, shield.height, closed.width, closed.height, rowCenter,
+            menuOnLeft = FloatingPttRules.clusterOnLeft(shieldX + shield.width / 2, 1080), gap = 8,
+            screenW = 1080, screenH = 2400, insetLeft = 0, insetTop = 48, insetRight = 0, insetBottom = 96,
+        )
+        assertEquals(shieldX - 8 - closed.width, right.first)
+        assertEquals(shieldY + shield.height / 2 - rowCenter, right.second)
+        // Opening the settings panel keeps the menu's left edge and the button row where they were.
+        val rightOpen = FloatingPttRules.menuWindowPosition(
+            shieldX, shieldY, shield.width, shield.height, open.width, open.height, rowCenter,
+            menuOnLeft = true, gap = 8,
+            screenW = 1080, screenH = 2400, insetLeft = 0, insetTop = 48, insetRight = 0, insetBottom = 96,
+        )
+        assertEquals(right.second, rightOpen.second)
+        // Shield on the left edge: menu goes to its right.
+        val left = FloatingPttRules.menuWindowPosition(
+            0, shieldY, shield.width, shield.height, closed.width, closed.height, rowCenter,
+            menuOnLeft = FloatingPttRules.clusterOnLeft(shield.width / 2, 1080), gap = 8,
+            screenW = 1080, screenH = 2400, insetLeft = 0, insetTop = 48, insetRight = 0, insetBottom = 96,
+        )
+        assertEquals(shield.width + 8, left.first)
+        // Repeated open/close cycles: the menu position is a pure function of the shield position.
+        repeat(6) {
+            val again = FloatingPttRules.menuWindowPosition(
+                shieldX, shieldY, shield.width, shield.height, closed.width, closed.height, rowCenter,
+                menuOnLeft = true, gap = 8,
+                screenW = 1080, screenH = 2400, insetLeft = 0, insetTop = 48, insetRight = 0, insetBottom = 96,
+            )
+            assertEquals(right, again)
+        }
+    }
 }

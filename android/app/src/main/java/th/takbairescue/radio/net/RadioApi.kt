@@ -41,6 +41,54 @@ class RadioApi(baseUrl: String, private val client: OkHttpClient = defaultClient
         token("/api/radio-token", JSONObject().put("callsign", callsign).put("accessCode", accessCode)
             .put("priorityCode", priorityCode).put("asAdmin", asAdmin))
 
+    suspend fun loginWithSession(session: String): ApiResult<TokenResult> =
+        token("/api/radio-token", JSONObject().put("session", session))
+
+    suspend fun authRegister(username: String, password: String): ApiResult<JSONObject> =
+        authPost("/api/auth/register", JSONObject().put("username", username).put("password", password))
+
+    suspend fun authLogin(username: String, password: String): ApiResult<JSONObject> =
+        authPost("/api/auth/login", JSONObject().put("username", username).put("password", password))
+
+    suspend fun authMe(session: String): ApiResult<JSONObject> = try {
+        val o = get("$base/api/auth/me?session=" + java.net.URLEncoder.encode(session, "UTF-8"))
+        if (o != null && o.optBoolean("ok")) ApiResult.Ok(o) else ApiResult.Err(o?.optString("error") ?: "login_required")
+    } catch (_: Exception) { ApiResult.Err("unavailable") }
+
+    suspend fun authProfile(session: String, fields: JSONObject): ApiResult<JSONObject> {
+        fields.put("session", session)
+        return authPost("/api/auth/profile", fields)
+    }
+
+    suspend fun authLogout(session: String) {
+        runCatching { post("/api/auth/logout", JSONObject().put("session", session)) }
+    }
+
+    suspend fun adminMembers(pin: String, token: String, body: JSONObject): ApiResult<JSONObject> {
+        body.put("pin", pin).put("token", token)
+        return authPost("/api/admin/members", body)
+    }
+
+    suspend fun postChatVoice(token: String, dataUrl: String, durationSec: Double): ApiResult<JSONObject> =
+        authPost("/api/chat/voice", JSONObject().put("token", token).put("dataUrl", dataUrl).put("durationSec", durationSec))
+
+    suspend fun getChatVoice(token: String, voiceId: String): ByteArray? = withContext(Dispatchers.IO) {
+        val url = "$base/api/chat/voice/" + java.net.URLEncoder.encode(voiceId, "UTF-8") +
+            "?token=" + java.net.URLEncoder.encode(token, "UTF-8")
+        val req = Request.Builder().url(url).header("Authorization", "Bearer $token").build()
+        runCatching {
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) null else res.body?.bytes()
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun authPost(path: String, body: JSONObject): ApiResult<JSONObject> = try {
+        val (status, o) = post(path, body)
+        if (o != null && o.optBoolean("ok")) ApiResult.Ok(o)
+        else ApiResult.Err(o?.optString("error")?.ifEmpty { null } ?: "unavailable", status)
+    } catch (_: Exception) { ApiResult.Err("unavailable") }
+
     suspend fun restore(session: String): ApiResult<TokenResult> =
         token("/api/radio-session", JSONObject().put("session", session))
 

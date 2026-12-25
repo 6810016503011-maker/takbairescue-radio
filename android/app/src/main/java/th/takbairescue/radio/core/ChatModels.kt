@@ -14,6 +14,11 @@ data class ChatMessage(
     val accuracy: Double? = null,
     val note: String? = null,
     val photoId: String? = null,
+    val voiceId: String? = null,
+    val durationSec: Double? = null,
+    val expiresAt: Long? = null,
+    val fromName: String? = null,
+    val voiceExpired: Boolean = false,
     val ai: Boolean = false,
 )
 
@@ -71,7 +76,8 @@ object ChatModels {
         val from = o.optString("from").trim()
         val at = o.optLong("at")
         if (id.isEmpty() || from.isEmpty() || at <= 0L) return null
-        if (kind != "text" && kind != "location" && kind != "photo") return null
+        if (kind != "text" && kind != "location" && kind != "photo" && kind != "voice") return null
+        val expiresAt = if (o.has("expiresAt")) o.optLong("expiresAt") else null
         return ChatMessage(
             id = id,
             kind = kind,
@@ -83,6 +89,11 @@ object ChatModels {
             accuracy = if (o.has("accuracy")) o.optDouble("accuracy") else null,
             note = o.optString("note").ifBlank { null },
             photoId = o.optString("photoId").ifBlank { null },
+            voiceId = o.optString("voiceId").ifBlank { null },
+            durationSec = if (o.has("durationSec")) o.optDouble("durationSec") else null,
+            expiresAt = expiresAt,
+            fromName = o.optString("fromName").ifBlank { null },
+            voiceExpired = o.optBoolean("voiceExpired") || (expiresAt != null && expiresAt <= System.currentTimeMillis()),
             ai = o.optBoolean("ai") || from == "TAKBAIRESCUE AI",
         )
     }

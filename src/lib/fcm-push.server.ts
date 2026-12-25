@@ -275,3 +275,68 @@ export async function sendChatPushes(input: {
   }
   return { configured: true, sent };
 }
+
+export function memberNoticeFcmPayload(input: {
+  token: string;
+  type: string;
+  title: string;
+  body: string;
+  username: string;
+}): Record<string, unknown> {
+  return {
+    message: {
+      token: input.token,
+      android: { priority: "HIGH" },
+      notification: { title: input.title, body: input.body },
+      data: {
+        type: input.type,
+        title: input.title,
+        body: input.body,
+        username: input.username,
+        ts: String(Date.now()),
+      },
+    },
+  };
+}
+
+export async function sendMemberNoticePushes(input: {
+  tokens: string[];
+  type: string;
+  title: string;
+  body: string;
+  username: string;
+  env?: NodeJS.ProcessEnv;
+}): Promise<FcmSendResult> {
+  const account = readFcmServiceAccount(input.env ?? process.env);
+  if (!account) return { configured: false, sent: 0 };
+  const unique = [...new Set(input.tokens.filter((token) => token.trim().length > 0))];
+  if (unique.length === 0) return { configured: true, sent: 0 };
+  const access = await googleAccessToken(account);
+  if (!access) return { configured: true, sent: 0 };
+  const url = `https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`;
+  let sent = 0;
+  for (const token of unique) {
+    try {
+      const response = await http()(url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${access}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(
+          memberNoticeFcmPayload({
+            token,
+            type: input.type,
+            title: input.title,
+            body: input.body,
+            username: input.username,
+          }),
+        ),
+      });
+      if (response.ok) sent += 1;
+    } catch (error) {
+      console.error("fcm member notice failed", error);
+    }
+  }
+  return { configured: true, sent };
+}

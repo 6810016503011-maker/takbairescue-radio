@@ -18,6 +18,34 @@ class Prefs(context: Context) {
         get() = p.getString("session", "") ?: ""
         set(v) { p.edit().putString("session", v).commit() }
 
+    var memberStatus: String
+        get() = p.getString("memberStatus", "") ?: ""
+        set(v) { p.edit().putString("memberStatus", v).apply() }
+
+    var memberUsername: String
+        get() = p.getString("memberUsername", "") ?: ""
+        set(v) { p.edit().putString("memberUsername", v).apply() }
+
+    var memberFullName: String
+        get() = p.getString("memberFullName", "") ?: ""
+        set(v) { p.edit().putString("memberFullName", v).apply() }
+
+    var memberRadioId: String
+        get() = p.getString("memberRadioId", "") ?: ""
+        set(v) { p.edit().putString("memberRadioId", v).apply() }
+
+    var memberPhone: String
+        get() = p.getString("memberPhone", "") ?: ""
+        set(v) { p.edit().putString("memberPhone", v).apply() }
+
+    var memberProfileComplete: Boolean
+        get() = p.getBoolean("memberProfileComplete", false)
+        set(v) { p.edit().putBoolean("memberProfileComplete", v).apply() }
+
+    var adminPin: String
+        get() = p.getString("adminPin", "") ?: ""
+        set(v) { p.edit().putString("adminPin", v).apply() }
+
     var lastCallsign: String
         get() = p.getString("callsign", "") ?: ""
         set(v) = p.edit().putString("callsign", v).apply()

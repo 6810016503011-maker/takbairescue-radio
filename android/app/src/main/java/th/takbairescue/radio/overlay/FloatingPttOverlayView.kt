@@ -37,6 +37,13 @@ class FloatingPttOverlayView(context: Context) : View(context) {
     var clusterOnLeft: Boolean = false
         set(v) { field = v; requestLayout(); invalidate() }
 
+    /**
+     * True for the separate quick-menu window: draws only the -, gear, X row (and settings
+     * panel). The shield lives in its own fixed window and never shares this view's bounds.
+     */
+    var menuOnly: Boolean = false
+        set(v) { field = v; requestLayout(); invalidate() }
+
     var layoutSpec: OverlayLayout = FloatingPttRules.layout(resources.displayMetrics.density, size, minimized, clusterOpen, settingsOpen, visual, speaker, clusterOnLeft)
         private set
 
@@ -67,6 +74,10 @@ class FloatingPttOverlayView(context: Context) : View(context) {
     }
 
     fun currentLayout(): OverlayLayout {
+        if (menuOnly) {
+            layoutSpec = FloatingPttRules.menuLayout(density, settingsOpen)
+            return layoutSpec
+        }
         layoutSpec = FloatingPttRules.layout(density, size, minimized, clusterOpen, settingsOpen, visual, speaker, clusterOnLeft)
         return layoutSpec
     }
@@ -79,6 +90,18 @@ class FloatingPttOverlayView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val spec = currentLayout()
         applyAlpha()
+        if (menuOnly) {
+            spec.minimize?.let { b ->
+                tmpRect.set(0f, 0f, spec.width.toFloat(), spec.height.toFloat())
+                fillPaint.color = Color.parseColor("#66101826")
+                canvas.drawRoundRect(tmpRect, 22 * density, 22 * density, fillPaint)
+            }
+            spec.minimize?.let { drawClusterButton(canvas, it, ClusterIcon.MINIMIZE, glow = Color.parseColor("#3D8BFF")) }
+            spec.settings?.let { drawClusterButton(canvas, it, ClusterIcon.SETTINGS, glow = Color.parseColor("#3D8BFF")) }
+            spec.hide?.let { drawClusterButton(canvas, it, ClusterIcon.HIDE, glow = Color.parseColor("#E8EEF8")) }
+            spec.panel?.let { drawSettingsPanel(canvas, spec, it) }
+            return
+        }
         drawShield(canvas, spec)
         spec.pill?.let { drawPill(canvas, it) }
         if (clusterOpen) {

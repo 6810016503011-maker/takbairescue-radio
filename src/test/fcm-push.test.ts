@@ -169,14 +169,9 @@ describe("FCM registration and radio-power wake", () => {
     });
   }
 
-  async function login(callsign: string, accessCode: string, asAdmin = false) {
-    const response = await handleRadioToken(
-      new Request("http://radio.test/api/radio-token", {
-        method: "POST",
-        body: JSON.stringify({ callsign, accessCode, asAdmin }),
-      }),
-    );
-    return (await response.json()) as { token: string; session: string };
+  async function login(callsign: string, _accessCode: string, asAdmin = false) {
+    const { loginApprovedMember } = await import("./member-login-helper");
+    return loginApprovedMember(callsign, asAdmin);
   }
 
   const post = (body: unknown) =>

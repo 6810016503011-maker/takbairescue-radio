@@ -56,19 +56,8 @@ afterEach(() => {
 });
 
 async function login(callsign: string, asAdmin = false) {
-  const response = await handleRadioToken(
-    new Request("http://radio.test/api/radio-token", {
-      method: "POST",
-      body: JSON.stringify({
-        callsign,
-        accessCode: asAdmin ? "admin-pin-10" : "team-code",
-        asAdmin,
-      }),
-    }),
-  );
-  const body = (await response.json()) as { token?: string };
-  expect(body.token).toBeTruthy();
-  return body.token!;
+  const { loginApprovedMember } = await import("./member-login-helper");
+  return (await loginApprovedMember(callsign, asAdmin)).token;
 }
 
 describe("chat mentions", () => {

@@ -56,6 +56,12 @@ fun loginErrorMessage(error: String): String = when (error) {
     "not_configured" -> "ระบบวิทยุยังไม่ได้ตั้งค่า ผู้ดูแลเปิดหน้าตั้งค่า /setup"
     "invalid_request" -> "ข้อมูลเข้าสู่ระบบไม่ถูกต้อง"
     "rate_limited" -> "ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่"
+    "login_required" -> "กรุณาเข้าสู่ระบบหรือสมัครสมาชิกใหม่"
+    "pending_approval" -> "บัญชียังรอผู้ดูแลอนุมัติ"
+    "account_rejected" -> "บัญชีนี้ถูกปฏิเสธ กรุณาติดต่อผู้ดูแล"
+    "account_suspended" -> "บัญชีนี้ถูกระงับการใช้งาน"
+    "profile_incomplete" -> "กรุณากรอกโปรไฟล์ของฉันให้ครบก่อน"
+    "invalid_credentials" -> "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"
     else -> "เชื่อมต่อเซิร์ฟเวอร์วิทยุไม่สำเร็จ"
 }
 
@@ -88,7 +94,9 @@ const val RADIO_UNUSABLE_MESSAGE = "ยังเชื่อมต่อวิ�
 fun isQuotaStatusMessage(message: String?): Boolean = message?.contains("โควตา") == true
 
 fun isFatalAuthError(error: String?): Boolean =
-    error == "banned" || error == "unauthorized" || error == "invalid_request"
+    error == "banned" || error == "unauthorized" || error == "invalid_request" ||
+        error == "login_required" || error == "pending_approval" ||
+        error == "account_rejected" || error == "account_suspended"
 
 /** Normal users should not see quota / transport diagnostics while any path works. */
 fun userFacingStatusMessage(isAdmin: Boolean, linkUp: Boolean, statusMessage: String?): String? {

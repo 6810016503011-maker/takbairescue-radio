@@ -40,6 +40,19 @@ export async function requestRadioToken(input: {
   );
 }
 
+export async function requestRadioTokenWithSession(
+  session: string,
+): Promise<RadioTokenSuccess | RadioTokenFailure> {
+  return readTokenResponse(() =>
+    fetch(RADIO_TOKEN_PATH, {
+      method: "POST",
+      credentials: "include",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ session }),
+    }),
+  );
+}
+
 export async function restoreRadioSession(
   session: string,
 ): Promise<RadioTokenSuccess | RadioTokenFailure> {
@@ -140,7 +153,12 @@ async function readTokenResponse(
     error === "invalid_request" ||
     error === "banned" ||
     error === "wrong_pin" ||
-    error === "rate_limited"
+    error === "rate_limited" ||
+    error === "login_required" ||
+    error === "pending_approval" ||
+    error === "account_rejected" ||
+    error === "account_suspended" ||
+    error === "profile_incomplete"
   ) {
     return { ok: false, error };
   }

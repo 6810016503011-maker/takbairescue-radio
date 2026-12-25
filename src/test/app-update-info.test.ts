@@ -98,15 +98,8 @@ describe("dispatch poll carries the cached latest version", () => {
   });
 
   async function token(callsign: string): Promise<string> {
-    const response = await handleRadioToken(
-      new Request("http://radio.test/api/radio-token", {
-        method: "POST",
-        body: JSON.stringify({ callsign, accessCode: "team-code" }),
-      }),
-    );
-    const body = (await response.json()) as { ok?: boolean; token?: string };
-    expect(body.token).toBeTruthy();
-    return body.token!;
+    const { loginApprovedMember } = await import("./member-login-helper");
+    return (await loginApprovedMember(callsign)).token;
   }
 
   it("adds latestVersionCode to the existing 3 s inbox payload without a KV list", async () => {

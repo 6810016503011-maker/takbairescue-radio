@@ -49,7 +49,12 @@ export type LoginError =
   | "banned"
   | "wrong_pin"
   | "not_configured"
-  | "rate_limited";
+  | "rate_limited"
+  | "login_required"
+  | "pending_approval"
+  | "account_rejected"
+  | "account_suspended"
+  | "profile_incomplete";
 
 export type LoginSuccess = {
   ok: true;
@@ -200,27 +205,18 @@ export async function authenticateOperator(
   let role: RadioRole = "regular";
   let admin = false;
   if (input.asAdmin) {
-    if (!secretMatches(input.accessCode, config.adminPin)) {
+    if (
+      !secretMatches(input.accessCode, config.adminPin) &&
+      !secretMatches(input.accessCode, config.priorityCode)
+    ) {
       return { ok: false, status: 401, error: "wrong_pin" };
     }
     role = "priority";
     admin = true;
   } else {
-    const personal = state.personal[identity];
-    const personalOk = personal
-      ? verifySecret(input.accessCode, personal.hash, personal.salt)
-      : false;
-    const teamOk = config.sharedCodeEnabled && secretMatches(input.accessCode, config.teamCode);
-    if (!personalOk && !teamOk) {
-      if (!config.teamCode && !personal) return { ok: false, status: 503, error: "not_configured" };
-      return { ok: false, status: 401, error: "invalid_code" };
-    }
-    if (input.priorityCode.length > 0) {
-      if (!secretMatches(input.priorityCode, config.priorityCode)) {
-        return { ok: false, status: 401, error: "invalid_priority" };
-      }
-      role = "priority";
-    }
+    // Regular members must use an approved account session. Team/personal codes no longer
+    // open the radio room.
+    return { ok: false, status: 401, error: "login_required" };
   }
 
   const token = await createLiveKitParticipantToken(
@@ -258,12 +254,73 @@ export async function authenticateOperator(
   };
 }
 
+export async function authenticateApprovedMember(
+  session: string,
+  repository: RadioRepository = getRadioRepository(),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<LoginResult> {
+  const { readMemberSession, sessionRevoked, statusError, profileComplete } = await import(
+    "@/lib/member-accounts.server"
+  );
+  if (!session) return { ok: false, status: 401, error: "login_required" };
+  const account = await readMemberSession(session);
+  if (!account || (await sessionRevoked(account, session))) {
+    return { ok: false, status: 401, error: "login_required" };
+  }
+  const blocked = statusError(account.status);
+  if (blocked) return { ok: false, status: 403, error: blocked };
+  if (!profileComplete(account)) return { ok: false, status: 403, error: "profile_incomplete" };
+
+  const state = await repository.read();
+  const config = resolveEffectiveConfig(state, env);
+  if (!config.livekitUrl || !config.apiKey || !config.apiSecret) {
+    return { ok: false, status: 503, error: "not_configured" };
+  }
+  const identity = normalizeCallsign(account.radioId);
+  if (!identity) return { ok: false, status: 400, error: "invalid_callsign" };
+  if (state.banned.includes(identity)) return { ok: false, status: 403, error: "banned" };
+
+  const token = await createLiveKitParticipantToken(
+    {
+      livekitUrl: config.livekitUrl,
+      apiKey: config.apiKey,
+      apiSecret: config.apiSecret,
+      accessCode: "stored",
+      room: config.room,
+    },
+    identity,
+    { role: "regular", admin: false },
+  );
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  try {
+    await repository.update((draft) => {
+      draft.sessions[sha256(session)] = { identity, role: "regular", admin: false, expiresAt };
+    });
+  } catch (error) {
+    console.error("member session persist failed", error);
+  }
+  return {
+    ok: true,
+    token,
+    url: config.livekitUrl,
+    room: config.room,
+    identity,
+    role: "regular",
+    admin: false,
+    session,
+  };
+}
+
 export async function restoreOperatorSession(
   session: string,
   repository: RadioRepository = getRadioRepository(),
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<LoginResult> {
   if (!session) return { ok: false, status: 401, error: "invalid_request" };
+  const { isMemberSessionToken } = await import("@/lib/member-password");
+  if (isMemberSessionToken(session)) {
+    return authenticateApprovedMember(session, repository, env);
+  }
   const state = await repository.read();
   const config = resolveEffectiveConfig(state, env);
   if (!config.livekitUrl || !config.apiKey || !config.apiSecret) {
@@ -275,6 +332,11 @@ export async function restoreOperatorSession(
     return { ok: false, status: 401, error: "invalid_request" };
   }
   if (state.banned.includes(record.identity)) return { ok: false, status: 403, error: "banned" };
+  if (!record.admin) {
+    const { gateRadioIdentity } = await import("@/lib/member-accounts.server");
+    const gate = await gateRadioIdentity({ identity: record.identity, admin: false });
+    if (!gate.ok) return { ok: false, status: gate.status, error: gate.error };
+  }
   const token = await createLiveKitParticipantToken(
     {
       livekitUrl: config.livekitUrl,

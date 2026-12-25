@@ -259,10 +259,12 @@ describe("api methods and radio session", () => {
       state.personal["หน่วย 1"] = hashSecret("personal-code");
     });
 
+    const { loginApprovedMember } = await import("./member-login-helper");
+    const member = await loginApprovedMember("หน่วย 1");
     const personal = await handleRadioToken(
       new Request("http://radio.test/api/radio-token", {
         method: "POST",
-        body: JSON.stringify({ callsign: "หน่วย 1", accessCode: "personal-code" }),
+        body: JSON.stringify({ session: member.session }),
       }),
     );
     expect(personal.status).toBe(200);
@@ -286,8 +288,8 @@ describe("api methods and radio session", () => {
         method: "POST",
         body: JSON.stringify({
           callsign: "lead",
-          accessCode: "team-code",
-          priorityCode: "priority-code",
+          accessCode: "priority-code",
+          asAdmin: true,
         }),
       }),
     );
@@ -340,6 +342,8 @@ describe("api methods and radio session", () => {
         return "removed";
       },
     });
+    const { registerAndApprove } = await import("./member-login-helper");
+    const unitMember = await registerAndApprove({ callsign: "unit-1" });
     const login = await handleRadioToken(
       new Request("http://radio.test/api/radio-token", {
         method: "POST",
@@ -380,7 +384,7 @@ describe("api methods and radio session", () => {
     const denied = await handleRadioToken(
       new Request("http://radio.test/api/radio-token", {
         method: "POST",
-        body: JSON.stringify({ callsign: "unit-1", accessCode: "team-code" }),
+        body: JSON.stringify({ session: unitMember.session }),
       }),
     );
     expect(denied.status).toBe(403);
@@ -416,10 +420,12 @@ describe("api methods and radio session", () => {
       }),
     );
     const admin = (await adminLogin.json()) as { token: string };
+    const { loginApprovedMember } = await import("./member-login-helper");
+    const unitMember = await loginApprovedMember("unit-1");
     const unitLogin = await handleRadioToken(
       new Request("http://radio.test/api/radio-token", {
         method: "POST",
-        body: JSON.stringify({ callsign: "unit-1", accessCode: "team-code" }),
+        body: JSON.stringify({ session: unitMember.session }),
       }),
     );
     const unit = (await unitLogin.json()) as { token: string; session: string; control: unknown };
@@ -461,10 +467,11 @@ describe("api methods and radio session", () => {
     );
     expect(((await restored.json()) as { control: { id: string } }).control.id).toBe(offBody.id);
 
+    const otherMember = await loginApprovedMember("unit-2");
     const otherLogin = await handleRadioToken(
       new Request("http://radio.test/api/radio-token", {
         method: "POST",
-        body: JSON.stringify({ callsign: "unit-2", accessCode: "team-code" }),
+        body: JSON.stringify({ session: otherMember.session }),
       }),
     );
     const other = (await otherLogin.json()) as { token: string };

@@ -12,7 +12,12 @@ export type RadioTokenError =
   | "invalid_priority"
   | "banned"
   | "wrong_pin"
-  | "rate_limited";
+  | "rate_limited"
+  | "login_required"
+  | "pending_approval"
+  | "account_rejected"
+  | "account_suspended"
+  | "profile_incomplete";
 
 // Thai tone marks and vowels are marks (\p{M}), not letters, so they have to be allowed explicitly.
 const CALLSIGN_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]{0,31}$/u;
@@ -120,5 +125,15 @@ export function radioLoginErrorMessage(error: RadioTokenError): string {
       return "เชื่อมต่อเซิร์ฟเวอร์วิทยุไม่สำเร็จ";
     case "rate_limited":
       return "ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่";
+    case "login_required":
+      return "กรุณาเข้าสู่ระบบหรือสมัครสมาชิกใหม่";
+    case "pending_approval":
+      return "บัญชียังรอผู้ดูแลอนุมัติ";
+    case "account_rejected":
+      return "บัญชีนี้ถูกปฏิเสธ กรุณาติดต่อผู้ดูแล";
+    case "account_suspended":
+      return "บัญชีนี้ถูกระงับการใช้งาน";
+    case "profile_incomplete":
+      return "กรุณากรอกโปรไฟล์ของฉันให้ครบก่อน";
   }
 }

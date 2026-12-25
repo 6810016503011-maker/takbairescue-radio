@@ -110,7 +110,9 @@ fun RadioApp(activity: MainActivity) {
         var confirmOff by activity.confirmOff
         var showAlert by remember { mutableStateOf(false) }
         val chatUi by th.takbairescue.radio.radio.ChatStore.ui.collectAsStateWithLifecycle()
-        val showLogin = !ui.wantOn && screen == Screen.RADIO
+        val memberReady = RadioController.prefs.memberStatus == "approved" && RadioController.prefs.memberProfileComplete
+        val adminSession = ui.admin && RadioController.hasSession
+        val showLogin = !ui.wantOn && screen == Screen.RADIO && !memberReady && !adminSession
         LaunchedEffect(chatUi.openRequested) {
             if (chatUi.openRequested && RadioController.prefs.session.isNotEmpty()) screen = Screen.CHAT
         }
@@ -134,7 +136,7 @@ fun RadioApp(activity: MainActivity) {
                     screen == Screen.PTT -> PttAdvancedScreen { screen = Screen.SETTINGS }
                     screen == Screen.ADMIN -> AdminScreen(ui) { screen = Screen.SETTINGS }
                     screen == Screen.CHAT -> ChatScreen(ui, activity) { screen = Screen.RADIO }
-                    showLogin -> LoginScreen(ui, activity)
+                    showLogin -> MemberGateScreen(ui, activity)
                     else -> Column(Modifier.fillMaxSize()) {
                         ConsoleHeader(
                             title = TABS.firstOrNull { it.screen == screen }?.label ?: "วิทยุ",
@@ -401,6 +403,7 @@ fun RadioScreen(ui: RadioUiState, chatUnread: Int, onChannels: () -> Unit, onPow
             CompositionLocalProvider(LocalContentColor provides OnGold) {
                 TalkerHero(ui, onChannels)
                 Box(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(
@@ -460,6 +463,7 @@ fun RadioScreen(ui: RadioUiState, chatUnread: Int, onChannels: () -> Unit, onPow
                         Icon(Icons.Outlined.Lock, null, Modifier.size(19.dp)); Spacer(Modifier.width(10.dp))
                         Text(if (ui.remoteOff) "เปิดวิทยุ" else "ปิดวิทยุ", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
+                }
                 }
                 ChatFab(
                     chatUnread,
@@ -961,6 +965,8 @@ fun AdminScreen(ui: RadioUiState, back: () -> Unit) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             result?.let { NoticeCard(it) }
             AdminAiBlock()
+            Spacer(Modifier.height(16.dp))
+            AdminMembersBlock()
             Spacer(Modifier.height(16.dp))
             Row {
                 Button({ scope.launch { result = RadioController.adminPower(null, false) } }, colors = ButtonDefaults.buttonColors(containerColor = RescueRed)) { Text("ปิดวิทยุทุกเครื่อง") }

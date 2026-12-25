@@ -36,4 +36,20 @@ class ChatTest {
         assertEquals("99+", ChatModels.unreadLabel(120))
         assertEquals("https://maps.google.com/?q=6.2592,102.0546", ChatModels.mapsUrl(6.2592, 102.0546))
     }
+
+    @Test fun `voice chat messages parse duration and expiry`() {
+        val json = org.json.JSONObject()
+            .put("id", "c-voice")
+            .put("kind", "voice")
+            .put("from", "ตากใบ 01")
+            .put("at", 9)
+            .put("voiceId", "v1")
+            .put("durationSec", 8)
+            .put("expiresAt", System.currentTimeMillis() + 86_400_000)
+        val message = ChatModels.parseMessage(json)!!
+        assertEquals("voice", message.kind)
+        assertEquals("v1", message.voiceId)
+        assertEquals(8.0, message.durationSec!!, 0.01)
+        assertFalse(message.voiceExpired)
+    }
 }

@@ -65,6 +65,16 @@ import { AnnounceInbox } from "@/components/radio/announce-inbox";
 import { ChatPanel } from "@/components/radio/chat-panel";
 import { useRadioChat } from "@/hooks/use-radio-chat";
 import { fetchProfiles, setProfileBroadcaster } from "@/lib/profile-store";
+import { MemberAuthGate } from "@/components/radio/member-auth";
+import { AdminMembersPanel, usePendingMemberCount } from "@/components/radio/admin-members-panel";
+import {
+  fetchMemberMe,
+  logoutMember,
+  readMemberSession,
+  rememberAdminPin,
+} from "@/lib/member-auth-client";
+import { rememberSession } from "@/lib/request-radio-token";
+import { finishPttVoiceClip, startPttVoiceClip } from "@/lib/ptt-voice-clip";
 
 type View = "radio" | "channels" | "activity" | "personnel" | "profile" | "settings" | "admin";
 
@@ -271,11 +281,25 @@ export function RadioConsole() {
   }, [backupUrl]);
 
   const restoredRef = useRef(false);
+  const [authReady, setAuthReady] = useState(false);
+  const pendingMembers = usePendingMemberCount(radio.adminToken);
   useEffect(() => {
     if (restoredRef.current) return;
     restoredRef.current = true;
-    void restoreSession();
-  }, [restoreSession]);
+    void (async () => {
+      const memberSession = readMemberSession();
+      if (memberSession) {
+        const me = await fetchMemberMe(memberSession);
+        if (me?.status === "approved" && me.profileComplete) {
+          rememberSession(memberSession);
+          await radio.powerOnMember(memberSession);
+        }
+      } else {
+        await restoreSession();
+      }
+      setAuthReady(true);
+    })();
+  }, [radio, restoreSession]);
 
   useEffect(() => {
     if (!zelloUrl) {
@@ -364,6 +388,11 @@ export function RadioConsole() {
   function togglePower() {
     if (radio.powered) {
       void radio.powerOff();
+      return;
+    }
+    const memberSession = readMemberSession();
+    if (memberSession) {
+      void radio.powerOnMember(memberSession);
       return;
     }
     setShowLogin(true);
@@ -511,7 +540,15 @@ export function RadioConsole() {
       }
     },
   });
-  const handlePttHeld = (held: boolean) => pttGateRef.current?.setHeld(held);
+  const handlePttHeld = (held: boolean) => {
+    pttGateRef.current?.setHeld(held);
+    if (held) {
+      const tracks = radio.getMeterTracks();
+      void startPttVoiceClip(tracks.tx[0] ?? null);
+    } else if (radio.sessionToken) {
+      void finishPttVoiceClip(radio.sessionToken);
+    }
+  };
 
   // VOX on the Render WebSocket backup (LiveKit down or its minutes quota used up).
   const [pageVisible, setPageVisible] = useState(
@@ -563,6 +600,25 @@ export function RadioConsole() {
         }
       : null,
   });
+
+  if (!authReady) {
+    return <div className="grid min-h-dvh place-items-center text-sm text-muted-foreground">กำลังตรวจสอบบัญชี…</div>;
+  }
+  if (!radio.powered && !radio.sessionToken) {
+    return (
+      <MemberAuthGate
+        notice={kickedNotice}
+        onApproved={async (session) => {
+          rememberSession(session);
+          await radio.powerOnMember(session);
+        }}
+        onAdminPin={async (callsign, pin) => {
+          rememberAdminPin(pin);
+          return radio.powerOn(callsign, pin, "", true);
+        }}
+      />
+    );
+  }
 
   return (
     <div
@@ -720,7 +776,10 @@ export function RadioConsole() {
                 meterLevels={meterLevels}
                 onChannel={selectChannel}
                 onPower={togglePower}
-                onSignOut={() => void radio.signOut()}
+                onSignOut={() => {
+                  void logoutMember();
+                  void radio.signOut();
+                }}
                 iosNote={iosNote}
                 onChannels={() => setView("channels")}
                 voxEnabled={vox.enabled}
@@ -800,6 +859,15 @@ export function RadioConsole() {
             {view === "profile" ? (
               <ProfilePanel token={radio.sessionToken} identity={radio.callsign} isAdmin={radio.isAdmin} />
             ) : null}
+            {radio.isAdmin && pendingMembers > 0 && view !== "admin" ? (
+              <button
+                type="button"
+                className="fixed right-4 top-20 z-40 rounded-full bg-radio-red px-3 py-1 text-xs font-bold text-white"
+                onClick={() => setView("admin")}
+              >
+                รออนุมัติ {pendingMembers}
+              </button>
+            ) : null}
             {view === "settings" ? (
               <SettingsPanel
                 volume={volume}
@@ -827,7 +895,12 @@ export function RadioConsole() {
                 hardwarePtt={hardwarePtt}
               />
             ) : null}
-            {view === "admin" ? <AdminPanel adminToken={radio.adminToken} /> : null}
+            {view === "admin" ? (
+              <div className="space-y-6">
+                <AdminMembersPanel adminToken={radio.adminToken} />
+                <AdminPanel adminToken={radio.adminToken} />
+              </div>
+            ) : null}
           </main>
         </div>
       </div>
@@ -872,21 +945,6 @@ export function RadioConsole() {
           title="ช่องทางฉุกเฉินยังไม่พร้อม"
           description="ระบบรับแจ้งเหตุและส่งสัญญาณฉุกเฉินยังไม่ได้เชื่อมต่อ กรุณาใช้ช่องทางฉุกเฉินของหน่วยงานที่ใช้งานได้จริงในขณะนี้"
           onClose={() => setShowAlert(false)}
-        />
-      ) : null}
-      {showLogin ? (
-        <LoginDialog
-          pending={radio.pending}
-          error={radio.loginError}
-          notice={kickedNotice}
-          onClose={() => setShowLogin(false)}
-          onSubmit={async (callsign, accessCode, priorityCode, asAdmin) => {
-            const opened = await radio.powerOn(callsign, accessCode, priorityCode, asAdmin);
-            if (opened) {
-              setShowLogin(false);
-              setKickedNotice(null);
-            }
-          }}
         />
       ) : null}
     </div>

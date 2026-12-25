@@ -97,16 +97,9 @@ afterEach(() => {
   }
 });
 
-async function token(callsign: string, accessCode: string, asAdmin = false): Promise<string> {
-  const response = await handleRadioToken(
-    new Request("http://radio.test/api/radio-token", {
-      method: "POST",
-      body: JSON.stringify({ callsign, accessCode, asAdmin }),
-    }),
-  );
-  const body = (await response.json()) as { ok?: boolean; token?: string };
-  expect(body.token).toBeTruthy();
-  return body.token!;
+async function token(callsign: string, _accessCode: string, asAdmin = false): Promise<string> {
+  const { loginApprovedMember } = await import("./member-login-helper");
+  return (await loginApprovedMember(callsign, asAdmin)).token;
 }
 
 describe("dispatch protocol", () => {

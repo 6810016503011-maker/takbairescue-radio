@@ -17,12 +17,21 @@ import { Route as ApiRadioAdminRouteImport } from './routes/api/radio-admin'
 import { Route as ApiRadioAiRouteImport } from './routes/api/radio-ai'
 import { Route as ApiRadioChatRouteImport } from './routes/api/radio-chat'
 import { Route as ApiRadioChatPhotoRouteImport } from './routes/api/radio-chat-photo'
+import { Route as ApiRadioChatVoiceRouteImport } from './routes/api/radio-chat-voice'
 import { Route as ApiRadioDispatchRouteImport } from './routes/api/radio-dispatch'
 import { Route as ApiRadioFloorRouteImport } from './routes/api/radio-floor'
 import { Route as ApiRadioProfileRouteImport } from './routes/api/radio-profile'
 import { Route as ApiRadioSessionRouteImport } from './routes/api/radio-session'
 import { Route as ApiRadioSetupRouteImport } from './routes/api/radio-setup'
 import { Route as ApiRadioTokenRouteImport } from './routes/api/radio-token'
+import { Route as ApiAdminMembersRouteImport } from './routes/api/admin/members'
+import { Route as ApiAuthLoginRouteImport } from './routes/api/auth/login'
+import { Route as ApiAuthLogoutRouteImport } from './routes/api/auth/logout'
+import { Route as ApiAuthMeRouteImport } from './routes/api/auth/me'
+import { Route as ApiAuthProfileRouteImport } from './routes/api/auth/profile'
+import { Route as ApiAuthRegisterRouteImport } from './routes/api/auth/register'
+import { Route as ApiChatVoiceRouteImport } from './routes/api/chat/voice'
+import { Route as ApiChatVoiceIdRouteImport } from './routes/api/chat/voice.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -64,6 +73,11 @@ const ApiRadioChatPhotoRoute = ApiRadioChatPhotoRouteImport.update({
   path: '/api/radio-chat-photo',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiRadioChatVoiceRoute = ApiRadioChatVoiceRouteImport.update({
+  id: '/api/radio-chat-voice',
+  path: '/api/radio-chat-voice',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiRadioDispatchRoute = ApiRadioDispatchRouteImport.update({
   id: '/api/radio-dispatch',
   path: '/api/radio-dispatch',
@@ -94,6 +108,46 @@ const ApiRadioTokenRoute = ApiRadioTokenRouteImport.update({
   path: '/api/radio-token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAdminMembersRoute = ApiAdminMembersRouteImport.update({
+  id: '/api/admin/members',
+  path: '/api/admin/members',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthLoginRoute = ApiAuthLoginRouteImport.update({
+  id: '/api/auth/login',
+  path: '/api/auth/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthLogoutRoute = ApiAuthLogoutRouteImport.update({
+  id: '/api/auth/logout',
+  path: '/api/auth/logout',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthMeRoute = ApiAuthMeRouteImport.update({
+  id: '/api/auth/me',
+  path: '/api/auth/me',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthProfileRoute = ApiAuthProfileRouteImport.update({
+  id: '/api/auth/profile',
+  path: '/api/auth/profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthRegisterRoute = ApiAuthRegisterRouteImport.update({
+  id: '/api/auth/register',
+  path: '/api/auth/register',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiChatVoiceRoute = ApiChatVoiceRouteImport.update({
+  id: '/api/chat/voice',
+  path: '/api/chat/voice',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiChatVoiceIdRoute = ApiChatVoiceIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiChatVoiceRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -104,12 +158,21 @@ export interface FileRoutesByFullPath {
   '/api/radio-ai': typeof ApiRadioAiRoute
   '/api/radio-chat': typeof ApiRadioChatRoute
   '/api/radio-chat-photo': typeof ApiRadioChatPhotoRoute
+  '/api/radio-chat-voice': typeof ApiRadioChatVoiceRoute
   '/api/radio-dispatch': typeof ApiRadioDispatchRoute
   '/api/radio-floor': typeof ApiRadioFloorRoute
   '/api/radio-profile': typeof ApiRadioProfileRoute
   '/api/radio-session': typeof ApiRadioSessionRoute
   '/api/radio-setup': typeof ApiRadioSetupRoute
   '/api/radio-token': typeof ApiRadioTokenRoute
+  '/api/admin/members': typeof ApiAdminMembersRoute
+  '/api/auth/login': typeof ApiAuthLoginRoute
+  '/api/auth/logout': typeof ApiAuthLogoutRoute
+  '/api/auth/me': typeof ApiAuthMeRoute
+  '/api/auth/profile': typeof ApiAuthProfileRoute
+  '/api/auth/register': typeof ApiAuthRegisterRoute
+  '/api/chat/voice': typeof ApiChatVoiceRouteWithChildren
+  '/api/chat/voice/$id': typeof ApiChatVoiceIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -120,12 +183,21 @@ export interface FileRoutesByTo {
   '/api/radio-ai': typeof ApiRadioAiRoute
   '/api/radio-chat': typeof ApiRadioChatRoute
   '/api/radio-chat-photo': typeof ApiRadioChatPhotoRoute
+  '/api/radio-chat-voice': typeof ApiRadioChatVoiceRoute
   '/api/radio-dispatch': typeof ApiRadioDispatchRoute
   '/api/radio-floor': typeof ApiRadioFloorRoute
   '/api/radio-profile': typeof ApiRadioProfileRoute
   '/api/radio-session': typeof ApiRadioSessionRoute
   '/api/radio-setup': typeof ApiRadioSetupRoute
   '/api/radio-token': typeof ApiRadioTokenRoute
+  '/api/admin/members': typeof ApiAdminMembersRoute
+  '/api/auth/login': typeof ApiAuthLoginRoute
+  '/api/auth/logout': typeof ApiAuthLogoutRoute
+  '/api/auth/me': typeof ApiAuthMeRoute
+  '/api/auth/profile': typeof ApiAuthProfileRoute
+  '/api/auth/register': typeof ApiAuthRegisterRoute
+  '/api/chat/voice': typeof ApiChatVoiceRouteWithChildren
+  '/api/chat/voice/$id': typeof ApiChatVoiceIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -137,12 +209,21 @@ export interface FileRoutesById {
   '/api/radio-ai': typeof ApiRadioAiRoute
   '/api/radio-chat': typeof ApiRadioChatRoute
   '/api/radio-chat-photo': typeof ApiRadioChatPhotoRoute
+  '/api/radio-chat-voice': typeof ApiRadioChatVoiceRoute
   '/api/radio-dispatch': typeof ApiRadioDispatchRoute
   '/api/radio-floor': typeof ApiRadioFloorRoute
   '/api/radio-profile': typeof ApiRadioProfileRoute
   '/api/radio-session': typeof ApiRadioSessionRoute
   '/api/radio-setup': typeof ApiRadioSetupRoute
   '/api/radio-token': typeof ApiRadioTokenRoute
+  '/api/admin/members': typeof ApiAdminMembersRoute
+  '/api/auth/login': typeof ApiAuthLoginRoute
+  '/api/auth/logout': typeof ApiAuthLogoutRoute
+  '/api/auth/me': typeof ApiAuthMeRoute
+  '/api/auth/profile': typeof ApiAuthProfileRoute
+  '/api/auth/register': typeof ApiAuthRegisterRoute
+  '/api/chat/voice': typeof ApiChatVoiceRouteWithChildren
+  '/api/chat/voice/$id': typeof ApiChatVoiceIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -155,12 +236,21 @@ export interface FileRouteTypes {
     | '/api/radio-ai'
     | '/api/radio-chat'
     | '/api/radio-chat-photo'
+    | '/api/radio-chat-voice'
     | '/api/radio-dispatch'
     | '/api/radio-floor'
     | '/api/radio-profile'
     | '/api/radio-session'
     | '/api/radio-setup'
     | '/api/radio-token'
+    | '/api/admin/members'
+    | '/api/auth/login'
+    | '/api/auth/logout'
+    | '/api/auth/me'
+    | '/api/auth/profile'
+    | '/api/auth/register'
+    | '/api/chat/voice'
+    | '/api/chat/voice/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -171,12 +261,21 @@ export interface FileRouteTypes {
     | '/api/radio-ai'
     | '/api/radio-chat'
     | '/api/radio-chat-photo'
+    | '/api/radio-chat-voice'
     | '/api/radio-dispatch'
     | '/api/radio-floor'
     | '/api/radio-profile'
     | '/api/radio-session'
     | '/api/radio-setup'
     | '/api/radio-token'
+    | '/api/admin/members'
+    | '/api/auth/login'
+    | '/api/auth/logout'
+    | '/api/auth/me'
+    | '/api/auth/profile'
+    | '/api/auth/register'
+    | '/api/chat/voice'
+    | '/api/chat/voice/$id'
   id:
     | '__root__'
     | '/'
@@ -187,12 +286,21 @@ export interface FileRouteTypes {
     | '/api/radio-ai'
     | '/api/radio-chat'
     | '/api/radio-chat-photo'
+    | '/api/radio-chat-voice'
     | '/api/radio-dispatch'
     | '/api/radio-floor'
     | '/api/radio-profile'
     | '/api/radio-session'
     | '/api/radio-setup'
     | '/api/radio-token'
+    | '/api/admin/members'
+    | '/api/auth/login'
+    | '/api/auth/logout'
+    | '/api/auth/me'
+    | '/api/auth/profile'
+    | '/api/auth/register'
+    | '/api/chat/voice'
+    | '/api/chat/voice/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -204,12 +312,20 @@ export interface RootRouteChildren {
   ApiRadioAiRoute: typeof ApiRadioAiRoute
   ApiRadioChatRoute: typeof ApiRadioChatRoute
   ApiRadioChatPhotoRoute: typeof ApiRadioChatPhotoRoute
+  ApiRadioChatVoiceRoute: typeof ApiRadioChatVoiceRoute
   ApiRadioDispatchRoute: typeof ApiRadioDispatchRoute
   ApiRadioFloorRoute: typeof ApiRadioFloorRoute
   ApiRadioProfileRoute: typeof ApiRadioProfileRoute
   ApiRadioSessionRoute: typeof ApiRadioSessionRoute
   ApiRadioSetupRoute: typeof ApiRadioSetupRoute
   ApiRadioTokenRoute: typeof ApiRadioTokenRoute
+  ApiAdminMembersRoute: typeof ApiAdminMembersRoute
+  ApiAuthLoginRoute: typeof ApiAuthLoginRoute
+  ApiAuthLogoutRoute: typeof ApiAuthLogoutRoute
+  ApiAuthMeRoute: typeof ApiAuthMeRoute
+  ApiAuthProfileRoute: typeof ApiAuthProfileRoute
+  ApiAuthRegisterRoute: typeof ApiAuthRegisterRoute
+  ApiChatVoiceRoute: typeof ApiChatVoiceRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -270,6 +386,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiRadioChatPhotoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/radio-chat-voice': {
+      id: '/api/radio-chat-voice'
+      path: '/api/radio-chat-voice'
+      fullPath: '/api/radio-chat-voice'
+      preLoaderRoute: typeof ApiRadioChatVoiceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/radio-dispatch': {
       id: '/api/radio-dispatch'
       path: '/api/radio-dispatch'
@@ -312,8 +435,76 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiRadioTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/admin/members': {
+      id: '/api/admin/members'
+      path: '/api/admin/members'
+      fullPath: '/api/admin/members'
+      preLoaderRoute: typeof ApiAdminMembersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/auth/login': {
+      id: '/api/auth/login'
+      path: '/api/auth/login'
+      fullPath: '/api/auth/login'
+      preLoaderRoute: typeof ApiAuthLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/auth/logout': {
+      id: '/api/auth/logout'
+      path: '/api/auth/logout'
+      fullPath: '/api/auth/logout'
+      preLoaderRoute: typeof ApiAuthLogoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/auth/me': {
+      id: '/api/auth/me'
+      path: '/api/auth/me'
+      fullPath: '/api/auth/me'
+      preLoaderRoute: typeof ApiAuthMeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/auth/profile': {
+      id: '/api/auth/profile'
+      path: '/api/auth/profile'
+      fullPath: '/api/auth/profile'
+      preLoaderRoute: typeof ApiAuthProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/auth/register': {
+      id: '/api/auth/register'
+      path: '/api/auth/register'
+      fullPath: '/api/auth/register'
+      preLoaderRoute: typeof ApiAuthRegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/chat/voice': {
+      id: '/api/chat/voice'
+      path: '/api/chat/voice'
+      fullPath: '/api/chat/voice'
+      preLoaderRoute: typeof ApiChatVoiceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/chat/voice/$id': {
+      id: '/api/chat/voice/$id'
+      path: '/$id'
+      fullPath: '/api/chat/voice/$id'
+      preLoaderRoute: typeof ApiChatVoiceIdRouteImport
+      parentRoute: typeof ApiChatVoiceRoute
+    }
   }
 }
+
+interface ApiChatVoiceRouteChildren {
+  ApiChatVoiceIdRoute: typeof ApiChatVoiceIdRoute
+}
+
+const ApiChatVoiceRouteChildren: ApiChatVoiceRouteChildren = {
+  ApiChatVoiceIdRoute: ApiChatVoiceIdRoute,
+}
+
+const ApiChatVoiceRouteWithChildren = ApiChatVoiceRoute._addFileChildren(
+  ApiChatVoiceRouteChildren,
+)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -324,12 +515,20 @@ const rootRouteChildren: RootRouteChildren = {
   ApiRadioAiRoute: ApiRadioAiRoute,
   ApiRadioChatRoute: ApiRadioChatRoute,
   ApiRadioChatPhotoRoute: ApiRadioChatPhotoRoute,
+  ApiRadioChatVoiceRoute: ApiRadioChatVoiceRoute,
   ApiRadioDispatchRoute: ApiRadioDispatchRoute,
   ApiRadioFloorRoute: ApiRadioFloorRoute,
   ApiRadioProfileRoute: ApiRadioProfileRoute,
   ApiRadioSessionRoute: ApiRadioSessionRoute,
   ApiRadioSetupRoute: ApiRadioSetupRoute,
   ApiRadioTokenRoute: ApiRadioTokenRoute,
+  ApiAdminMembersRoute: ApiAdminMembersRoute,
+  ApiAuthLoginRoute: ApiAuthLoginRoute,
+  ApiAuthLogoutRoute: ApiAuthLogoutRoute,
+  ApiAuthMeRoute: ApiAuthMeRoute,
+  ApiAuthProfileRoute: ApiAuthProfileRoute,
+  ApiAuthRegisterRoute: ApiAuthRegisterRoute,
+  ApiChatVoiceRoute: ApiChatVoiceRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, MapPin, Pin, Send, Trash2, X } from "lucide-react";
+import { Camera, MapPin, Mic, Pin, Send, Trash2, X } from "lucide-react";
+import { recordStandaloneVoiceNote } from "@/lib/ptt-voice-clip";
 
 import { Button } from "@/components/ui/button";
 import { compressChatPhoto } from "@/lib/chat-photo";
@@ -231,6 +232,7 @@ export function ChatPanel({
                     </span>
                   </a>
                 ) : null}
+                {item.kind === "voice" ? <VoiceBubble message={item} token={token} /> : null}
                 {item.kind === "photo" && item.photoId ? (
                   <button
                     type="button"
@@ -360,6 +362,25 @@ export function ChatPanel({
             <Camera className="size-4" />
             ส่งรูป
           </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-11 shrink-0 px-3"
+            disabled={busy || !token}
+            onClick={() => {
+              setBusy(true);
+              setStatus("กำลังอัดเสียง 4 วินาที…");
+              void recordStandaloneVoiceNote(token, 4_000)
+                .then(() => onRefresh())
+                .finally(() => {
+                  setBusy(false);
+                  setStatus(null);
+                });
+            }}
+          >
+            <Mic className="size-4" />
+            เสียง
+          </Button>
           <input
             ref={inputRef}
             value={text}
@@ -383,6 +404,58 @@ export function ChatPanel({
   );
 }
 
+function VoiceBubble({ message, token }: { message: ChatMessage; token: string }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const expired = Boolean(message.voiceExpired || (message.expiresAt != null && message.expiresAt <= Date.now()));
+  const duration = message.durationSec ?? 0;
+  const label = `${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, "0")}`;
+  if (expired) {
+    return <p className="mt-1 text-sm text-muted-foreground">ไฟล์เสียงหมดอายุ (เกิน 24 ชม.)</p>;
+  }
+  return (
+    <div className="mt-2 flex items-center gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        onClick={() => {
+          const audio = audioRef.current;
+          if (!audio) return;
+          if (playing) {
+            audio.pause();
+            setPlaying(false);
+            return;
+          }
+          void audio.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+        }}
+      >
+        {playing ? "หยุด" : "เล่น"}
+      </Button>
+      <div className="h-2 min-w-24 flex-1 overflow-hidden rounded-full bg-muted">
+        <div className="h-full bg-primary" style={{ width: `${Math.round(progress * 100)}%` }} />
+      </div>
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold">24 ชม.</span>
+      <audio
+        ref={audioRef}
+        src={`/api/chat/voice/${encodeURIComponent(message.voiceId ?? "")}?token=${encodeURIComponent(token)}`}
+        preload="none"
+        onTimeUpdate={(event) => {
+          const audio = event.currentTarget;
+          if (audio.duration) setProgress(audio.currentTime / audio.duration);
+        }}
+        onEnded={() => {
+          setPlaying(false);
+          setProgress(0);
+        }}
+      />
+      {message.fromName ? <span className="sr-only">{message.fromName}</span> : null}
+    </div>
+  );
+}
+
 function formatLocalTime(at: number): string {
   try {
     return new Date(at).toLocaleString("th-TH", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
@@ -394,6 +467,7 @@ function formatLocalTime(at: number): string {
 function messageSummary(message: ChatMessage): string {
   if (message.kind === "location") return message.note || "พิกัด GPS";
   if (message.kind === "photo") return message.note || "รูปหน้างาน";
+  if (message.kind === "voice") return message.voiceExpired ? "ไฟล์เสียงหมดอายุ (เกิน 24 ชม.)" : "ข้อความเสียง";
   return message.text || "";
 }
 
