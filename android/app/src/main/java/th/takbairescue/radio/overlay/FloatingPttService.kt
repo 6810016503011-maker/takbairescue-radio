@@ -33,6 +33,12 @@ class FloatingPttService : Service() {
     private lateinit var wm: WindowManager
     private var view: FloatingPttOverlayView? = null
     private var params: WindowManager.LayoutParams? = null
+    /** Separate window for the quick menu (-, gear, X) and settings panel. Never resizes the shield window. */
+    private var menuView: FloatingPttOverlayView? = null
+    private var menuParams: WindowManager.LayoutParams? = null
+    private var clusterOpen = false
+    private var settingsOpen = false
+    private var menuTrackingOpacity = false
     private var uiJob: Job? = null
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
@@ -140,7 +146,7 @@ class FloatingPttService : Service() {
             val def = defaultPos(lp.width, lp.height)
             lp.x = def.first; lp.y = def.second
         }
-        applyShieldAnchor(overlay, lp)
+        clamp(lp)
         try {
             wm.addView(overlay, lp)
             view = overlay
@@ -165,44 +171,122 @@ class FloatingPttService : Service() {
     private fun relayout() {
         val v = view ?: return
         val lp = params ?: return
-        val previous = v.currentLayout()
-        val shield = FloatingPttRules.shieldOriginFromWindow(lp.x, lp.y, previous)
         v.measure(
             android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
             android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
         )
-        val screen = screenSize()
-        val shieldCenterX = shield.first + previous.shield.width / 2
-        v.clusterOnLeft = FloatingPttRules.clusterOnLeft(shieldCenterX, screen.first)
-        v.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
-            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
-        )
+        // The shield window is shield-only, so its x/y is the shield position. Menu changes never touch it.
         lp.width = v.measuredWidth
         lp.height = v.measuredHeight
-        val origin = FloatingPttRules.windowOriginForShield(shield.first, shield.second, v.currentLayout())
-        lp.x = origin.first
-        lp.y = origin.second
-        applyShieldAnchor(v, lp)
+        clamp(lp)
         runCatching { wm.updateViewLayout(v, lp) }
         v.invalidate()
+        syncMenuWindow()
     }
 
-    /** Keep the shield at its screen coordinates; only the window origin moves when the menu grows. */
-    private fun applyShieldAnchor(v: FloatingPttOverlayView, lp: WindowManager.LayoutParams) {
-        val layout = v.currentLayout()
+    private fun setMenuOpen(open: Boolean) {
+        clusterOpen = open
+        if (!open) settingsOpen = false
+        syncMenuWindow()
+    }
+
+    private fun removeMenuWindow() {
+        menuView?.let { runCatching { wm.removeView(it) } }
+        menuView = null
+        menuParams = null
+        menuTrackingOpacity = false
+    }
+
+    /** Add, update, or remove the separate menu window beside the shield. */
+    private fun syncMenuWindow() {
+        val shieldLp = params ?: return
+        if (view == null || !clusterOpen) {
+            removeMenuWindow()
+            return
+        }
+        val menu = menuView ?: FloatingPttOverlayView(this).also {
+            it.menuOnly = true
+            it.setOnTouchListener { _, event -> onMenuTouch(event) }
+        }
+        menu.size = OverlaySize.fromKey(RadioController.prefs.overlaySize)
+        menu.opacityPercent = RadioController.prefs.overlayOpacity
+        menu.minimized = RadioController.prefs.overlayMinimized
+        menu.clusterOpen = true
+        menu.settingsOpen = settingsOpen
+        val spec = menu.currentLayout()
         val screen = screenSize()
         val insets = insets()
-        val shield = FloatingPttRules.shieldOriginFromWindow(lp.x, lp.y, layout)
-        val clamped = FloatingPttRules.clampShieldPosition(
-            shield.first, shield.second, layout.shield.width.coerceAtLeast(1), layout.shield.height.coerceAtLeast(1),
+        val menuOnLeft = FloatingPttRules.clusterOnLeft(shieldLp.x + shieldLp.width / 2, screen.first)
+        val gap = (4 * resources.displayMetrics.density).roundToInt()
+        val row = spec.minimize
+        val rowCenter = if (row != null) (row.top + row.bottom) / 2 else spec.height / 2
+        val (mx, my) = FloatingPttRules.menuWindowPosition(
+            shieldLp.x, shieldLp.y, shieldLp.width.coerceAtLeast(1), shieldLp.height.coerceAtLeast(1),
+            spec.width, spec.height, rowCenter, menuOnLeft, gap,
             screen.first, screen.second, insets[0], insets[1], insets[2], insets[3],
         )
-        val origin = FloatingPttRules.windowOriginForShield(clamped.first, clamped.second, layout)
-        lp.x = origin.first
-        lp.y = origin.second
-        lp.width = layout.width
-        lp.height = layout.height
+        val existing = menuParams
+        if (menuView != null && existing != null) {
+            existing.x = mx; existing.y = my
+            existing.width = spec.width; existing.height = spec.height
+            runCatching { wm.updateViewLayout(menu, existing) }
+            menu.invalidate()
+            return
+        }
+        val lp = WindowManager.LayoutParams(
+            spec.width,
+            spec.height,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            title = "TakbaiFloatingPttMenu"
+            x = mx; y = my
+        }
+        try {
+            wm.addView(menu, lp)
+            menuView = menu
+            menuParams = lp
+        } catch (e: Exception) {
+            CrashLog.record(e, fatal = false, where = "FloatingPttService.addMenuView")
+        }
+    }
+
+    private fun onMenuTouch(event: MotionEvent): Boolean {
+        val m = menuView ?: return false
+        val x = event.x.roundToInt()
+        val y = event.y.roundToInt()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                menuTrackingOpacity = FloatingPttRules.hit(m.currentLayout(), x, y) == OverlayHit.OPACITY
+                if (menuTrackingOpacity) applyOpacityTouch(m, x)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (menuTrackingOpacity) applyOpacityTouch(m, x)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!menuTrackingOpacity) handleClusterTap(FloatingPttRules.hit(m.currentLayout(), x, y))
+                menuTrackingOpacity = false
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                menuTrackingOpacity = false
+                return true
+            }
+        }
+        return true
+    }
+
+    private fun applyOpacityTouch(m: FloatingPttOverlayView, x: Int) {
+        val box = m.currentLayout().opacity ?: return
+        RadioController.prefs.overlayOpacity = FloatingPttRules.opacityFromTouch(box, x)
+        m.opacityPercent = RadioController.prefs.overlayOpacity
+        view?.opacityPercent = RadioController.prefs.overlayOpacity
     }
 
     private fun onTouch(event: MotionEvent): Boolean {
@@ -219,21 +303,11 @@ class FloatingPttService : Service() {
                 holdStarted = false
                 downHit = hit
                 trackingShield = hit == OverlayHit.SHIELD
-                trackingOpacity = hit == OverlayHit.OPACITY
+                trackingOpacity = false
                 if (trackingShield) v.postDelayed(holdRunnable, FloatingPttRules.HOLD_MS)
-                if (trackingOpacity) {
-                    RadioController.prefs.overlayOpacity = FloatingPttRules.opacityFromTouch(v.currentLayout().opacity!!, event.x.roundToInt())
-                    v.opacityPercent = RadioController.prefs.overlayOpacity
-                }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (trackingOpacity) {
-                    val box = v.currentLayout().opacity ?: return true
-                    RadioController.prefs.overlayOpacity = FloatingPttRules.opacityFromTouch(box, event.x.roundToInt())
-                    v.opacityPercent = RadioController.prefs.overlayOpacity
-                    return true
-                }
                 if (!trackingShield) return true
                 val moved = FloatingPttRules.movedBeyondSlop(event.rawX - downRawX, event.rawY - downRawY, slop())
                 if (moved && !holdStarted) {
@@ -241,8 +315,9 @@ class FloatingPttService : Service() {
                     v.removeCallbacks(holdRunnable)
                     lp.x = startParamX + (event.rawX - downRawX).roundToInt()
                     lp.y = startParamY + (event.rawY - downRawY).roundToInt()
-                    applyShieldAnchor(v, lp)
+                    clamp(lp)
                     runCatching { wm.updateViewLayout(v, lp) }
+                    syncMenuWindow()
                 }
                 return true
             }
@@ -254,11 +329,8 @@ class FloatingPttService : Service() {
                 } else if (!cancel && trackingShield && !dragging &&
                     FloatingPttRules.isShortTap(event.eventTime - downAt, dragging, holdStarted)
                 ) {
-                    v.clusterOpen = !v.clusterOpen
-                    if (!v.clusterOpen) v.settingsOpen = false
-                    relayout()
-                } else if (!cancel && !trackingShield && !trackingOpacity) {
-                    handleClusterTap(if (hit == OverlayHit.NONE) downHit else hit)
+                    // Only the menu window is added/removed; the shield window is not moved or resized.
+                    setMenuOpen(!clusterOpen)
                 }
                 if (dragging) persistPosition()
                 trackingShield = false
@@ -276,9 +348,7 @@ class FloatingPttService : Service() {
         holdStarted = true
         RadioController.pttDown("overlay")
         haptic()
-        view?.clusterOpen = false
-        view?.settingsOpen = false
-        relayout()
+        setMenuOpen(false)
     }
 
     private fun stopTalk() {
@@ -295,8 +365,8 @@ class FloatingPttService : Service() {
                 relayout()
             }
             OverlayHit.SETTINGS -> {
-                v.settingsOpen = !v.settingsOpen
-                relayout()
+                settingsOpen = !settingsOpen
+                syncMenuWindow()
             }
             OverlayHit.HIDE -> FloatingPttController.hideTemporarily(this)
             OverlayHit.SIZE_SMALL -> setSize(OverlaySize.SMALL)
@@ -321,10 +391,9 @@ class FloatingPttService : Service() {
 
     private fun persistPosition() {
         val lp = params ?: return
-        val v = view ?: return
-        val shield = FloatingPttRules.shieldOriginFromWindow(lp.x, lp.y, v.currentLayout())
-        RadioController.prefs.overlayX = shield.first
-        RadioController.prefs.overlayY = shield.second
+        // Shield-only window: its origin is the shield position.
+        RadioController.prefs.overlayX = lp.x
+        RadioController.prefs.overlayY = lp.y
     }
 
     private fun applyDefaultPosition() {
@@ -332,8 +401,9 @@ class FloatingPttService : Service() {
         val v = view ?: return
         val def = defaultPos(lp.width, lp.height)
         lp.x = def.first; lp.y = def.second
-        applyShieldAnchor(v, lp)
+        clamp(lp)
         runCatching { wm.updateViewLayout(v, lp) }
+        syncMenuWindow()
     }
 
     private fun defaultPos(w: Int, h: Int): Pair<Int, Int> {
@@ -404,9 +474,12 @@ class FloatingPttService : Service() {
     private fun stopOverlay() {
         RadioController.pttUp("overlay")
         view?.removeCallbacks(holdRunnable)
+        removeMenuWindow()
         view?.let { runCatching { wm.removeView(it) } }
         view = null
         params = null
+        clusterOpen = false
+        settingsOpen = false
         uiJob?.cancel(); uiJob = null
         prefsListener?.let { RadioController.prefs.unregisterListener(it) }
         prefsListener = null
@@ -417,6 +490,7 @@ class FloatingPttService : Service() {
     override fun onDestroy() {
         RadioController.pttUp("overlay")
         view?.removeCallbacks(holdRunnable)
+        removeMenuWindow()
         view?.let { runCatching { wm.removeView(it) } }
         view = null
         uiJob?.cancel()

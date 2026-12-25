@@ -1,6 +1,8 @@
 package th.takbairescue.radio.ui
 
 import android.Manifest
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -222,6 +224,38 @@ fun ChatScreen(ui: RadioUiState, activity: MainActivity, onBack: () -> Unit) {
 }
 
 @Composable
+private fun VoiceClipRow(item: ChatMessage) {
+    val scope = rememberCoroutineScope()
+    var playing by remember { mutableStateOf(false) }
+    if (item.voiceExpired || item.voiceId.isNullOrBlank()) {
+        Text("ไฟล์เสียงหมดอายุ (เกิน 24 ชม.)", color = WebMutedFg, fontSize = 13.sp)
+        return
+    }
+    val duration = item.durationSec ?: 0.0
+    val label = "%d:%02d".format(duration.toInt() / 60, duration.toInt() % 60)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton({
+            scope.launch {
+                val bytes = RadioController.api().getChatVoice(RadioController.liveToken(), item.voiceId!!) ?: return@launch
+                val file = java.io.File.createTempFile("voice", ".m4a")
+                file.writeBytes(bytes)
+                val player = MediaPlayer()
+                player.setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                )
+                player.setDataSource(file.absolutePath)
+                player.setOnCompletionListener { playing = false; it.release(); file.delete() }
+                player.prepare()
+                player.start()
+                playing = true
+            }
+        }) { Text(if (playing) "กำลังเล่น" else "เล่น", color = WebGold) }
+        Text("$label  ·  24 ชม.", color = WebMutedFg, fontSize = 12.sp)
+        item.fromName?.let { Text("  $it", color = WebMutedFg, fontSize = 12.sp) }
+    }
+}
+
+@Composable
 private fun ChatBubble(item: ChatMessage, ui: RadioUiState, onPreview: (Bitmap) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -249,6 +283,7 @@ private fun ChatBubble(item: ChatMessage, ui: RadioUiState, onPreview: (Bitmap) 
                     }) { Text("เปิดแผนที่ ${"%.5f".format(lat)}, ${"%.5f".format(lng)}", color = WebGold) }
                 }
             }
+            "voice" -> VoiceClipRow(item)
             "photo" -> photo?.let { bmp ->
                 Image(
                     bmp.asImageBitmap(), item.note ?: "รูปหน้างาน",

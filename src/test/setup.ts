@@ -1,4 +1,11 @@
 import "@testing-library/jest-dom/vitest";
+import { afterEach } from "vitest";
+
+import { resetMemberAccountsForTests } from "@/lib/member-accounts.server";
+
+afterEach(() => {
+  resetMemberAccountsForTests();
+});
 
 if (typeof window !== "undefined") {
   Object.defineProperty(window, "scrollTo", {

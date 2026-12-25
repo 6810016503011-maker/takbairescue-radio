@@ -38,6 +38,9 @@ async function authorize(token: string) {
   const config = resolveEffectiveConfig(state);
   const participant = await verifyParticipantToken(config, token);
   if (!participant) return null;
+  const { gateRadioIdentity } = await import("@/lib/member-accounts.server");
+  const gate = await gateRadioIdentity({ identity: participant.identity, admin: participant.admin });
+  if (!gate.ok) return null;
   return { identity: participant.identity, admin: participant.admin };
 }
 

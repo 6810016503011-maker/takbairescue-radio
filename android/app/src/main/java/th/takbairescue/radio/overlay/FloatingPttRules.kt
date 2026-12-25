@@ -291,6 +291,99 @@ object FloatingPttRules {
         )
     }
 
+    /**
+     * Layout of the separate quick-menu window (black pill -, gear, X + optional settings panel).
+     * It lives in its own WindowManager window, so opening it never resizes the shield window.
+     */
+    fun menuLayout(density: Float, settingsOpen: Boolean): OverlayLayout {
+        fun dp(v: Int) = (v * density).toInt().coerceAtLeast(1)
+        val pad = dp(8)
+        val clusterBtn = dp(48)
+        val clusterGap = dp(8)
+        val rowW = clusterBtn * 3 + clusterGap * 2
+        val rowTop = pad
+        val minimize = OverlayBox(pad, rowTop, pad + clusterBtn, rowTop + clusterBtn)
+        val settings = OverlayBox(pad + clusterBtn + clusterGap, rowTop, pad + clusterBtn * 2 + clusterGap, rowTop + clusterBtn)
+        val hide = OverlayBox(pad + (clusterBtn + clusterGap) * 2, rowTop, pad + rowW, rowTop + clusterBtn)
+        val rowBottom = rowTop + clusterBtn
+        var width = rowW + pad * 2
+        var height = rowBottom + pad
+
+        var panel: OverlayBox? = null
+        var sizeSmall: OverlayBox? = null
+        var sizeMedium: OverlayBox? = null
+        var sizeLarge: OverlayBox? = null
+        var opacity: OverlayBox? = null
+        var openApp: OverlayBox? = null
+        if (settingsOpen) {
+            width = max(width, dp(220))
+            val top = rowBottom + dp(8)
+            val panelH = dp(118)
+            panel = OverlayBox(pad, top, width - pad, top + panelH)
+            val chipH = dp(28)
+            val chipTop = top + pad + dp(18)
+            val chipW = ((panel.width - pad * 2 - dp(8) * 2) / 3).coerceAtLeast(dp(36))
+            sizeSmall = OverlayBox(panel.left + pad, chipTop, panel.left + pad + chipW, chipTop + chipH)
+            sizeMedium = OverlayBox(panel.left + pad + chipW + dp(8), chipTop, panel.left + pad + chipW * 2 + dp(8), chipTop + chipH)
+            sizeLarge = OverlayBox(panel.left + pad + (chipW + dp(8)) * 2, chipTop, panel.left + pad + chipW * 3 + dp(16), chipTop + chipH)
+            val opacityTop = chipTop + chipH + dp(10)
+            opacity = OverlayBox(panel.left + pad, opacityTop, panel.right - pad, opacityTop + dp(22))
+            val openTop = opacityTop + dp(28)
+            openApp = OverlayBox(panel.left + pad, openTop, panel.right - pad, openTop + dp(24))
+            height = top + panelH + pad
+        }
+        return OverlayLayout(
+            width = width,
+            height = height,
+            shield = OverlayBox(0, 0, 0, 0),
+            minimize = minimize,
+            settings = settings,
+            hide = hide,
+            panel = panel,
+            sizeSmall = sizeSmall,
+            sizeMedium = sizeMedium,
+            sizeLarge = sizeLarge,
+            opacity = opacity,
+            openAppSettings = openApp,
+            pill = null,
+            clusterOnLeft = false,
+        )
+    }
+
+    /**
+     * Screen position of the menu window next to the shield window: to the left when the shield is
+     * on the right half, to the right otherwise, flipped if it would not fit, clamped on screen.
+     * The row of buttons is vertically centred on the shield. [rowCenterOffsetY] is the distance
+     * from the menu window top to the centre of its button row.
+     */
+    fun menuWindowPosition(
+        shieldX: Int,
+        shieldY: Int,
+        shieldW: Int,
+        shieldH: Int,
+        menuW: Int,
+        menuH: Int,
+        rowCenterOffsetY: Int,
+        menuOnLeft: Boolean,
+        gap: Int,
+        screenW: Int,
+        screenH: Int,
+        insetLeft: Int,
+        insetTop: Int,
+        insetRight: Int,
+        insetBottom: Int,
+    ): Pair<Int, Int> {
+        val leftX = shieldX - gap - menuW
+        val rightX = shieldX + shieldW + gap
+        val minX = insetLeft
+        val maxRight = screenW - insetRight
+        var x = if (menuOnLeft) leftX else rightX
+        if (menuOnLeft && leftX < minX && rightX + menuW <= maxRight) x = rightX
+        if (!menuOnLeft && rightX + menuW > maxRight && leftX >= minX) x = leftX
+        val y = shieldY + shieldH / 2 - rowCenterOffsetY
+        return clampPosition(x, y, menuW, menuH, screenW, screenH, insetLeft, insetTop, insetRight, insetBottom)
+    }
+
     fun hit(layout: OverlayLayout, x: Int, y: Int): OverlayHit = when {
         layout.minimize?.contains(x, y) == true -> OverlayHit.MINIMIZE
         layout.settings?.contains(x, y) == true -> OverlayHit.SETTINGS

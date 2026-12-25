@@ -8,9 +8,13 @@ export const CHAT_PHOTO_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const CHAT_HISTORY_KEY = "chat:history";
 export const CHAT_PIN_KEY = "chat:pin";
 export const CHAT_PHOTO_PREFIX = "chat:photo:";
+export const CHAT_VOICE_PREFIX = "chat:voice:";
+export const CHAT_VOICE_TTL_SECONDS = 86_400;
+export const CHAT_VOICE_MAX_BYTES = 512 * 1024;
+export const CHAT_VOICE_MAX_SECONDS = 60;
 export const CHAT_ROOM = "rescuetakbai";
 
-export type ChatKind = "text" | "location" | "photo";
+export type ChatKind = "text" | "location" | "photo" | "voice";
 
 export type ChatMessage = {
   id: string;
@@ -24,6 +28,12 @@ export type ChatMessage = {
   note?: string;
   photoId?: string;
   photoMime?: "image/jpeg" | "image/webp";
+  voiceId?: string;
+  durationSec?: number;
+  mimeType?: string;
+  expiresAt?: number;
+  fromName?: string;
+  voiceExpired?: boolean;
   ai?: boolean;
 };
 
@@ -66,6 +76,9 @@ export function chatPreview(message: ChatMessage): string {
     const note = message.note?.trim() || message.text?.trim();
     return note ? `รูปหน้างาน ${note}` : "ส่งรูปหน้างาน";
   }
+  if (message.kind === "voice") {
+    return message.voiceExpired ? "ไฟล์เสียงหมดอายุ (เกิน 24 ชม.)" : "ข้อความเสียง";
+  }
   return message.text?.trim() || "ข้อความ";
 }
 
@@ -77,7 +90,7 @@ export function parseChatMessage(value: unknown): ChatMessage | null {
   const at = typeof record["at"] === "number" && Number.isFinite(record["at"]) ? record["at"] : 0;
   const kind = record["kind"];
   if (!id || !from || !at) return null;
-  if (kind !== "text" && kind !== "location" && kind !== "photo") return null;
+  if (kind !== "text" && kind !== "location" && kind !== "photo" && kind !== "voice") return null;
   const message: ChatMessage = { id, kind, from, at };
   if (typeof record["text"] === "string" && record["text"]) message.text = record["text"];
   if (typeof record["note"] === "string" && record["note"]) message.note = record["note"];
@@ -94,6 +107,20 @@ export function parseChatMessage(value: unknown): ChatMessage | null {
     if (!photoId) return null;
     message.photoId = photoId;
     message.photoMime = record["photoMime"] === "image/webp" ? "image/webp" : "image/jpeg";
+  }
+  if (kind === "voice") {
+    const voiceId = typeof record["voiceId"] === "string" ? record["voiceId"].trim() : "";
+    if (!voiceId) return null;
+    message.voiceId = voiceId;
+    if (typeof record["durationSec"] === "number" && Number.isFinite(record["durationSec"])) {
+      message.durationSec = record["durationSec"];
+    }
+    if (typeof record["mimeType"] === "string") message.mimeType = record["mimeType"];
+    if (typeof record["expiresAt"] === "number") message.expiresAt = record["expiresAt"];
+    if (typeof record["fromName"] === "string") message.fromName = record["fromName"];
+    if (record["voiceExpired"] === true || (message.expiresAt != null && message.expiresAt <= Date.now())) {
+      message.voiceExpired = true;
+    }
   }
   if (record["ai"] === true) message.ai = true;
   return message;

@@ -50,15 +50,8 @@ afterEach(() => {
 });
 
 async function token(callsign: string): Promise<string> {
-  const response = await handleRadioToken(
-    new Request("http://radio.test/api/radio-token", {
-      method: "POST",
-      body: JSON.stringify({ callsign, accessCode: "team-code" }),
-    }),
-  );
-  const body = (await response.json()) as { ok?: boolean; token?: string };
-  expect(body.token).toBeTruthy();
-  return body.token!;
+  const { loginApprovedMember } = await import("./member-login-helper");
+  return (await loginApprovedMember(callsign)).token;
 }
 
 describe("POST /api/health mutations", () => {

@@ -14,6 +14,7 @@ import {
   verifyParticipantToken,
 } from "@/lib/radio-admin.server";
 import {
+  authenticateApprovedMember,
   authenticateOperator,
   dropSession,
   liveKitEnvLocked,
@@ -23,6 +24,8 @@ import {
   secretMatches,
   validateSetupDraft,
 } from "@/lib/radio-auth.server";
+import { dropMemberSession } from "@/lib/member-accounts.server";
+import { isMemberSessionToken } from "@/lib/member-password";
 import { getRadioRepository, radioKvHealth } from "@/lib/radio-repository";
 import { SESSION_TTL_MS } from "@/lib/radio-types";
 import {
@@ -233,12 +236,18 @@ export async function handleRadioToken(request: Request): Promise<Response> {
   if (isResponse(payload)) return payload;
   const record = asRecord(payload);
   if (!record) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
-  const result = await authenticateOperator({
-    callsign: stringField(record, "callsign"),
-    accessCode: stringField(record, "accessCode"),
-    priorityCode: stringField(record, "priorityCode"),
-    asAdmin: record["asAdmin"] === true,
-  });
+  const memberSession = stringField(record, "session") || bearerToken(request);
+  const result =
+    record["asAdmin"] === true
+      ? await authenticateOperator({
+          callsign: stringField(record, "callsign"),
+          accessCode: stringField(record, "accessCode"),
+          priorityCode: stringField(record, "priorityCode"),
+          asAdmin: true,
+        })
+      : isMemberSessionToken(memberSession)
+        ? await authenticateApprovedMember(memberSession)
+        : { ok: false as const, status: 401, error: "login_required" as const };
   if (!result.ok) {
     if (
       result.error === "invalid_code" ||
@@ -268,6 +277,7 @@ export async function handleRadioSession(request: Request): Promise<Response> {
   const session = stringField(record, "session") || readCookie(request, SESSION_COOKIE);
   if (record["logout"] === true) {
     await dropSession(session);
+    if (isMemberSessionToken(session)) await dropMemberSession(session);
     return jsonResponse({ ok: true }, 200, {
       "set-cookie": sessionCookie("", request, 0),
     });

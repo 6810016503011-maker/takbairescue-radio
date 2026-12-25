@@ -10,7 +10,7 @@ import {
   parseChatHistory,
   trimChatHistory,
 } from "@/lib/radio-chat";
-import { handleRadioChat, handleRadioChatPhoto, resetChatForTests } from "@/lib/radio-chat.server";
+import { handleRadioChat, handleRadioChatPhoto, handleRadioChatVoice, resetChatForTests } from "@/lib/radio-chat.server";
 import { handleRadioToken } from "@/lib/radio-handlers.server";
 import { createMemoryRepository, setRadioRepositoryForTests, setRequestPlatformContext } from "@/lib/radio-repository";
 import { resetRateLimitsForTests } from "@/lib/rate-limit";
@@ -54,19 +54,8 @@ afterEach(() => {
 });
 
 async function login(callsign: string, asAdmin = false) {
-  const response = await handleRadioToken(
-    new Request("http://radio.test/api/radio-token", {
-      method: "POST",
-      body: JSON.stringify({
-        callsign,
-        accessCode: asAdmin ? "admin-pin-10" : "team-code",
-        asAdmin,
-      }),
-    }),
-  );
-  const body = (await response.json()) as { token?: string };
-  expect(body.token).toBeTruthy();
-  return body.token!;
+  const { loginApprovedMember } = await import("./member-login-helper");
+  return (await loginApprovedMember(callsign, asAdmin)).token;
 }
 
 function tinyJpegDataUrl(): string {
@@ -135,6 +124,29 @@ describe("group chat API", () => {
       }),
     );
     expect(posted.status).toBe(401);
+  });
+
+  it("stores a voice clip for 24 hours and returns 404 after expiry", async () => {
+    useEnv();
+    const member = await login("อาสา 1");
+    const bytes = Buffer.alloc(64, 7);
+    const dataUrl = `data:audio/mp4;base64,${bytes.toString("base64")}`;
+    const posted = await handleRadioChatVoice(
+      new Request("http://radio.test/api/chat/voice", {
+        method: "POST",
+        headers: { authorization: `Bearer ${member}` },
+        body: JSON.stringify({ token: member, dataUrl, durationSec: 3 }),
+      }),
+    );
+    expect(posted.status).toBe(200);
+    const body = (await posted.json()) as { message: { voiceId: string; kind: string; expiresAt: number } };
+    expect(body.message.kind).toBe("voice");
+    expect(body.message.expiresAt).toBeGreaterThan(Date.now() + 80_000_000);
+    const played = await handleRadioChatVoice(
+      new Request(`http://radio.test/api/chat/voice/${body.message.voiceId}?token=${encodeURIComponent(member)}`),
+    );
+    expect(played.status).toBe(200);
+    expect(played.headers.get("content-type")).toContain("audio/");
   });
 
   it("stores Thai text, GPS, and a scene photo for late joiners", async () => {

@@ -74,5 +74,13 @@ export function userFacingStatusMessage(input: {
 }
 
 export function isFatalAuthError(error: string | undefined): boolean {
-  return error === "banned" || error === "unauthorized" || error === "invalid_request";
+  return (
+    error === "banned" ||
+    error === "unauthorized" ||
+    error === "invalid_request" ||
+    error === "login_required" ||
+    error === "pending_approval" ||
+    error === "account_rejected" ||
+    error === "account_suspended"
+  );
 }

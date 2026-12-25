@@ -91,6 +91,7 @@ describe("radio token endpoint", () => {
     process.env["LIVEKIT_API_KEY"] = config.apiKey;
     process.env["LIVEKIT_API_SECRET"] = config.apiSecret;
     process.env["RADIO_ACCESS_CODE"] = config.accessCode;
+    process.env["RADIO_ADMIN_PIN"] = "admin-pin-10";
     process.env["LIVEKIT_ROOM"] = config.room;
     try {
       const denied = await handleRadioTokenRequest(
@@ -105,10 +106,12 @@ describe("radio token endpoint", () => {
       expect(deniedBody.ok).toBe(false);
       expect(deniedBody.token).toBeUndefined();
 
+      const { loginApprovedMember } = await import("./member-login-helper");
+      const member = await loginApprovedMember("unit-1");
       const allowed = await handleRadioTokenRequest(
         new Request("http://radio.test/api/radio-token", {
           method: "POST",
-          body: JSON.stringify({ callsign: "unit-1", accessCode: "team-code" }),
+          body: JSON.stringify({ session: member.session }),
         }),
       );
       expect(allowed.status).toBe(200);

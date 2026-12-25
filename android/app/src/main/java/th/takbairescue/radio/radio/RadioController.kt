@@ -193,11 +193,102 @@ object RadioController : LiveKitEngine.Listener {
 
     // ---------------------------------------------------------------- login / power
 
+    private val voiceRecorder by lazy { PttVoiceRecorder(app) }
+
+    fun applyMemberUser(user: org.json.JSONObject, session: String) {
+        prefs.session = session
+        prefs.memberUsername = user.optString("username")
+        prefs.memberStatus = user.optString("status")
+        prefs.memberFullName = user.optString("fullName")
+        prefs.memberRadioId = user.optString("radioId")
+        prefs.memberPhone = user.optString("phone")
+        prefs.memberProfileComplete = user.optBoolean("profileComplete")
+        if (user.optString("radioId").isNotBlank()) prefs.lastCallsign = user.optString("radioId")
+    }
+
+    fun memberLogin(username: String, password: String, register: Boolean) {
+        _ui.update { it.copy(pending = true, loginError = null) }
+        scope.launch {
+            val result = if (register) api().authRegister(username, password) else api().authLogin(username, password)
+            when (result) {
+                is ApiResult.Err -> _ui.update { it.copy(pending = false, loginError = loginErrorMessage(result.error)) }
+                is ApiResult.Ok -> {
+                    val session = result.value.optString("session")
+                    val user = result.value.optJSONObject("user")
+                    if (session.isBlank() || user == null) {
+                        _ui.update { it.copy(pending = false, loginError = "เข้าสู่ระบบไม่สำเร็จ") }
+                        return@launch
+                    }
+                    applyMemberUser(user, session)
+                    _ui.update { it.copy(pending = false, loginError = null) }
+                    if (user.optString("status") == "approved" && user.optBoolean("profileComplete")) {
+                        enterApprovedRadio(session)
+                    }
+                }
+            }
+        }
+    }
+
+    fun saveMemberProfile(fullName: String, radioId: String, phone: String, avatar: String?) {
+        _ui.update { it.copy(pending = true, loginError = null) }
+        scope.launch {
+            val fields = org.json.JSONObject().put("fullName", fullName).put("radioId", radioId).put("phone", phone)
+            if (!avatar.isNullOrBlank()) fields.put("avatar", avatar)
+            when (val result = api().authProfile(prefs.session, fields)) {
+                is ApiResult.Err -> _ui.update { it.copy(pending = false, loginError = loginErrorMessage(result.error)) }
+                is ApiResult.Ok -> {
+                    result.value.optJSONObject("user")?.let { applyMemberUser(it, prefs.session) }
+                    _ui.update { it.copy(pending = false) }
+                    if (prefs.memberStatus == "approved" && prefs.memberProfileComplete) enterApprovedRadio(prefs.session)
+                }
+            }
+        }
+    }
+
+    fun refreshMemberStatus() {
+        if (prefs.session.isEmpty() || !prefs.session.startsWith("ms1.")) return
+        scope.launch {
+            when (val me = api().authMe(prefs.session)) {
+                is ApiResult.Err -> if (me.error == "login_required") signOut()
+                is ApiResult.Ok -> {
+                    me.value.optJSONObject("user")?.let { applyMemberUser(it, prefs.session) }
+                    if (prefs.memberStatus == "approved" && prefs.memberProfileComplete && !prefs.wantOn) {
+                        enterApprovedRadio(prefs.session)
+                    }
+                    if (prefs.memberStatus != "approved" && prefs.wantOn) {
+                        sessionInvalid(loginErrorMessage(if (prefs.memberStatus == "suspended") "account_suspended" else "pending_approval"))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun enterApprovedRadio(session: String) {
+        scope.launch {
+            when (val r = api().loginWithSession(session)) {
+                is ApiResult.Err -> _ui.update { it.copy(loginError = loginErrorMessage(r.error), pending = false) }
+                is ApiResult.Ok -> {
+                    r.value.session?.let { prefs.session = it }
+                    prefs.wantOn = true; prefs.remoteOff = false
+                    _ui.update { it.copy(wantOn = true, remoteOff = false, pending = false) }
+                    RadioService.start(app)
+                    WatchdogReceiver.schedule(app)
+                    connectWith(r.value)
+                    registerFcmToken()
+                }
+            }
+        }
+    }
+
     fun login(callsign: String, accessCode: String, priorityCode: String, asAdmin: Boolean) {
         val normalized = normalizeCallsign(callsign)
+        if (!asAdmin) {
+            _ui.update { it.copy(loginError = loginErrorMessage("login_required")) }; return
+        }
         if (normalized == null && !asAdmin) {
             _ui.update { it.copy(loginError = loginErrorMessage("invalid_callsign")) }; return
         }
+        prefs.adminPin = accessCode
         _ui.update { it.copy(pending = true, loginError = null, statusMessage = null, notice = null) }
         scope.launch {
             when (val r = api().login(normalized ?: callsign.trim(), accessCode, priorityCode, asAdmin)) {
@@ -253,8 +344,12 @@ object RadioController : LiveKitEngine.Listener {
         val s = prefs.session
         val fcm = prefs.fcmToken
         val live = current?.token.orEmpty()
+        val memberSession = prefs.session
         prefs.session = ""
+        prefs.memberStatus = ""
+        prefs.memberUsername = ""
         ChatStore.stop()
+        if (memberSession.startsWith("ms1.")) scope.launch { api().authLogout(memberSession) }
         powerOff()
         controlPollJob?.cancel(); controlPollJob = null
         if (s.isNotEmpty() || fcm.isNotEmpty()) scope.launch {
@@ -630,6 +725,7 @@ object RadioController : LiveKitEngine.Listener {
                 if (!micGranted()) _ui.update { it.copy(statusMessage = MIC_DENIED) }
                 return
             }
+            runCatching { voiceRecorder.start() }
             val c = current
             val backupUrl = setupBackupUrl
             if (c != null && backupUrl != null) scope.launch {
@@ -637,7 +733,11 @@ object RadioController : LiveKitEngine.Listener {
                     RadioChannel.BACKUP -> "ช่องสื่อสารสำรอง"; RadioChannel.ZELLO -> "Zello"; RadioChannel.MAIN -> "ช่องหลัก"
                 })
             }
-        } else if (reason == "timeout") {
+        } else {
+            val token = current?.token.orEmpty()
+            if (token.isNotEmpty()) scope.launch { runCatching { voiceRecorder.finishAndUpload(token) } }
+        }
+        if (!held && reason == "timeout") {
             beep(ToneGenerator.TONE_PROP_NACK)
             _ui.update { it.copy(statusMessage = "ตัดการส่งอัตโนมัติ (พูดเกิน ${prefs.maxTalkSeconds} วินาที)") }
         } else if (reason.startsWith("release:") && !reason.startsWith("release:screen") && !reason.startsWith("release:vox")) {
